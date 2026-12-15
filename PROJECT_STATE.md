@@ -97,4 +97,4 @@ _Обновлено: 2026-12-15 (Codex)_
 
 - База данных (Supabase) и онлайн-сервер (Colyseus) — отложены до First Playable,
   см. `docs/DECISIONS.md`.
-- Источник 3D-моделей не выбран (CC0-паки, ИИ-генераторы, Blender) — решить до этапа графики.
+- 3D-модели: KayKit и Quaternius (CC0) в `public/models`, см. `docs/DECISIONS.md`. Грифон, голем и обелиск — пока без моделей.
