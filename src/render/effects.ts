@@ -282,7 +282,9 @@ interface Rune {
   radius: number;
 }
 
-export type ProjectileKind = "bolt" | "arrow" | "orb";
+const WHITE = new THREE.Color(1, 1, 1);
+
+export type ProjectileKind = "bolt" | "arrow" | "orb" | "rune";
 
 interface Flight {
   kind: ProjectileKind;
@@ -291,6 +293,7 @@ interface Flight {
   start: number;
   duration: number;
   arc: number;
+  color: THREE.Color;
   onHit?: () => void;
 }
 
@@ -342,6 +345,8 @@ export class Effects {
   private readonly dummy = new THREE.Object3D();
   private readonly tmp = new THREE.Vector3();
   private readonly tmp2 = new THREE.Vector3();
+  private readonly tmp3 = new THREE.Vector3();
+  private readonly tint = new THREE.Color();
 
   constructor(
     private readonly scene: THREE.Scene,
@@ -358,7 +363,7 @@ export class Effects {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
-      600,
+      1100,
       true,
       camera,
     );
@@ -411,15 +416,17 @@ export class Effects {
       64,
     );
     this.orbs = new THREE.InstancedMesh(
-      new THREE.IcosahedronGeometry(0.28, 1),
+      new THREE.IcosahedronGeometry(0.26, 2),
       new THREE.MeshBasicMaterial({
-        color: 0xffe9a0,
+        color: 0xffffff,
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
       32,
     );
+    // Цвет у каждого заряда свой: заводим буфер цветов до первой отрисовки.
+    this.orbs.setColorAt(0, WHITE);
     for (const m of [this.bolts, this.orbs]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
@@ -482,16 +489,18 @@ export class Effects {
     to: THREE.Vector3,
     now: number,
     onHit?: () => void,
+    color: THREE.ColorRepresentation = kind === "orb" ? 0xffc860 : 0xffe6a8,
   ) {
     const distance = from.distanceTo(to);
-    const speed = kind === "orb" ? 16 : kind === "arrow" ? 24 : 22;
+    const speed = kind === "orb" ? 16 : kind === "rune" ? 21 : kind === "arrow" ? 24 : 22;
     this.flights.push({
       kind,
       from: from.clone(),
       to: to.clone(),
       start: now,
       duration: Math.max(90, (distance / speed) * 1000),
-      arc: kind === "orb" ? 0.4 : Math.min(1.4, distance * 0.12),
+      arc: kind === "orb" ? 0.4 : kind === "rune" ? 0.25 : Math.min(1.4, distance * 0.12),
+      color: new THREE.Color(color),
       onHit,
     });
   }
@@ -516,21 +525,36 @@ export class Effects {
       const d = this.dummy;
       d.position.copy(p);
       d.lookAt(ahead);
-      if (f.kind === "orb") {
-        d.scale.setScalar(1 + 0.25 * Math.sin(now / 40));
+      // Направление полёта: след тянется штрихом назад.
+      const back = this.tmp3.subVectors(p, ahead).normalize();
+      if (f.kind === "orb" || f.kind === "rune") {
+        const rune = f.kind === "rune";
+        d.scale.setScalar((rune ? 0.7 : 1) * (1 + 0.2 * Math.sin(now / 40)));
         d.updateMatrix();
-        if (orbs < this.orbs.instanceMatrix.count) this.orbs.setMatrixAt(orbs++, d.matrix);
-        this.glow.spawn(
-          p,
-          new THREE.Vector3(rand(-0.3, 0.3), rand(0, 0.4), rand(-0.3, 0.3)),
-          0xffc860,
-          0.3,
-          0.22,
-        );
+        if (orbs < this.orbs.instanceMatrix.count) {
+          this.orbs.setColorAt(orbs, this.tint.copy(f.color).lerp(WHITE, 0.55));
+          this.orbs.setMatrixAt(orbs++, d.matrix);
+        }
+        // Ореол вокруг ядра и цветной хвост из искр.
+        this.glow.spawn(p, this.tmp2.set(0, 0, 0), f.color, 0.05, rune ? 0.55 : 0.75);
+        for (let k = 0; k < 2; k++)
+          this.glow.spawn(
+            p,
+            this.tmp2
+              .copy(back)
+              .multiplyScalar(rand(2, 4))
+              .add(new THREE.Vector3(rand(-0.4, 0.4), rand(-0.2, 0.5), rand(-0.4, 0.4))),
+            f.color,
+            rand(0.18, 0.3),
+            rand(0.12, 0.22),
+            { drag: 3 },
+          );
       } else {
-        // Светлый след за болтом и стрелой: короткая гаснущая полоска искр.
-        this.glow.spawn(p, this.tmp2.set(0, 0, 0), 0x8a8270, 0.14, 0.07);
-        d.scale.setScalar(f.kind === "arrow" ? 1.25 : 1);
+        // Светлый штрих за болтом и стрелой.
+        this.glow.spawn(p, this.tmp2.copy(back).multiplyScalar(5), f.color, 0.12, 0.1, {
+          drag: 8,
+        });
+        d.scale.setScalar(f.kind === "arrow" ? 1.5 : 1.35);
         d.updateMatrix();
         if (bolts < this.bolts.instanceMatrix.count) this.bolts.setMatrixAt(bolts++, d.matrix);
       }
@@ -539,6 +563,7 @@ export class Effects {
     this.orbs.count = orbs;
     this.bolts.instanceMatrix.needsUpdate = true;
     this.orbs.instanceMatrix.needsUpdate = true;
+    if (this.orbs.instanceColor) this.orbs.instanceColor.needsUpdate = true;
   }
 
   // ---------- Готовые эффекты ----------
@@ -698,11 +723,30 @@ export class Effects {
   /** Взрыв: вспышка, огонь, дым, кольцо, свет и тряска. */
   explosion(pos: THREE.Vector3, radius: number, now: number, shake = 0.35) {
     const center = pos.clone().setY(0.5);
+    // Вспышка в центре и плотные мультяшные клубы огня: жёлтая сердцевина, красные края.
+    this.glow.spawn(center.clone().setY(1), this.tmp2.set(0, 0, 0), 0xc87830, 0.14, radius * 1.1);
+    for (let i = 0; i < 22; i++) {
+      const a = rand(0, Math.PI * 2),
+        r = rand(0, radius * 0.75);
+      const p = center
+        .clone()
+        .add(new THREE.Vector3(Math.cos(a) * r, rand(0, 0.7), Math.sin(a) * r));
+      const inner = r < radius * 0.3;
+      this.smokePool.spawn(
+        p,
+        new THREE.Vector3(Math.cos(a) * 2, rand(1.5, 3.2), Math.sin(a) * 2),
+        inner ? 0xffd860 : i % 2 ? 0xff8a24 : 0xe8501c,
+        rand(0.3, 0.55),
+        rand(0.75, 1.15) * Math.max(1, radius * 0.4),
+        { drag: 3 },
+      );
+    }
+    this.rings.show(pos, 0xfff1c8, 0.9, 260, radius * 0.2, radius * 1.45, now);
     for (let i = 0; i < 34; i++) {
       const v = new THREE.Vector3(rand(-1, 1), rand(0.3, 1.4), rand(-1, 1))
         .normalize()
         .multiplyScalar(rand(0.4, 1) * radius * 3.2);
-      const color = i % 3 === 0 ? 0xfff3b0 : i % 3 === 1 ? 0xffa030 : 0xff5a1a;
+      const color = i % 3 === 0 ? 0xffc860 : i % 3 === 1 ? 0xd86a1a : 0xb83a10;
       this.glow.spawn(
         center,
         v,
@@ -779,9 +823,18 @@ export class Effects {
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-    group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), glowMat(0xfff2b0, 1)));
-    group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.7, 1), glowMat(0xff7a20, 0.65)));
-    group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), glowMat(0xff3a10, 0.25)));
+    // Плотное раскалённое ядро; языки пламени и хвост рисуются частицами в updateMeteors.
+    // Мультяшный шар: жёлтое ядро, оранжевая оболочка и тёмно-красный контур.
+    const solid = (r: number, color: number, side: THREE.Side = THREE.FrontSide) =>
+      new THREE.Mesh(
+        new THREE.IcosahedronGeometry(r, 2),
+        new THREE.MeshBasicMaterial({ color, side }),
+      );
+    group.add(solid(0.5, 0xffe27a));
+    group.add(solid(0.66, 0xff7a1c, THREE.BackSide));
+    group.add(solid(0.74, 0x6a1606, THREE.BackSide));
+    group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), glowMat(0xb83c0c, 0.35)));
+    group.scale.setScalar(1.35);
     this.scene.add(group);
     return group;
   }
@@ -806,20 +859,30 @@ export class Effects {
       m.group.rotation.x += 0.2;
       m.group.rotation.y += 0.13;
       const p = m.group.position;
+      // Ореол шара и хвост из плотных огненных клубов: жёлтые у шара, дальше красные.
+      this.glow.spawn(p, this.tmp2.set(0, 0, 0), 0xa8400c, 0.05, 1.8);
+      const back = this.tmp3.subVectors(m.from, m.to).normalize();
       for (let k = 0; k < 3; k++) {
-        const v = new THREE.Vector3(rand(-0.5, 0.5), rand(-0.2, 0.6), rand(-0.5, 0.5));
-        this.glow.spawn(p, v, k ? 0xff8a30 : 0xffd070, rand(0.25, 0.45), rand(0.3, 0.55), {
+        const v = new THREE.Vector3(rand(-0.5, 0.5), rand(-0.2, 0.5), rand(-0.5, 0.5));
+        v.addScaledVector(back, rand(3, 6));
+        const color = k === 0 ? 0xffd25a : k === 1 ? 0xff8a24 : 0xe0461a;
+        this.smokePool.spawn(p, v, color, rand(0.3, 0.5), rand(0.75, 1.05), { drag: 4 });
+      }
+      for (let k = 0; k < 3; k++) {
+        const v = new THREE.Vector3(rand(-1, 1), rand(-0.5, 1), rand(-1, 1));
+        this.glow.spawn(p, v.addScaledVector(back, 4), 0xc0501a, rand(0.2, 0.35), rand(0.12, 0.2), {
           drag: 2,
         });
       }
-      if (Math.random() < 0.5)
+      // Редкий дым — чуть позади огня, чтобы не перекрывать его.
+      if (Math.random() < 0.3)
         this.smokePool.spawn(
-          p,
-          new THREE.Vector3(rand(-0.3, 0.3), 0.6, rand(-0.3, 0.3)),
-          0x5a5250,
-          0.9,
-          0.45,
-          { grow: 1, drag: 1 },
+          this.tmp2.copy(p).addScaledVector(back, 1.6),
+          new THREE.Vector3(rand(-0.3, 0.3), 0.6, rand(-0.3, 0.3)).addScaledVector(back, 2),
+          0x8a817a,
+          1,
+          0.5,
+          { grow: 1.2, drag: 1.5 },
         );
       if (t >= 1) {
         m.group.visible = false;

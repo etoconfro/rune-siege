@@ -16,6 +16,9 @@ import type { Building, Spell } from "../sim/structures";
 import type { Unit } from "../sim/units";
 import * as THREE from "three";
 import { toonify } from "./toon";
+import { glowTexture } from "./fxTextures";
+
+const WHITE = new THREE.Color(1, 1, 1);
 import {
   type TowerSlot,
   buildingFootprint,
@@ -78,9 +81,17 @@ function hatchTexture() {
 /** Наклон камеры от горизонта в градусах. Камера не вращается. */
 const CAMERA_PITCH_DEG = 52;
 
+/** Высота каменного постамента под башней. */
+const PLINTH = 0.32;
+const towerHeight = (king: boolean) => (king ? 4.5 : 3.55);
+/** Центр парящего рунного кристалла над крышей. */
+const crystalY = (king: boolean) => PLINTH + towerHeight(king) + 0.95;
+
 function towerBar(slot: TowerSlot) {
-  return slot.kind === "king" ? 5.05 : 3.95;
+  return crystalY(slot.kind === "king") + 0.85;
 }
+
+const SIDE_GLOW: Record<Side, number> = { player: 0x6fd2ff, enemy: 0xff6a5a };
 
 /** Границы неподвижной камеры. Отступы под текст задаются в экранных пикселях. */
 export function arenaFrame(
@@ -444,7 +455,7 @@ export class ArenaView {
   };
   private readonly towers = new Map<
     TowerSlot,
-    { root: THREE.Group; bar: number; flash: Flashy[] }
+    { root: THREE.Group; bar: number; flash: Flashy[]; crystal: THREE.Object3D }
   >();
   private readonly labels = new Map<TowerSlot, HTMLSpanElement>();
   private readonly pawns = new Map<number, Pawn>();
@@ -606,11 +617,12 @@ export class ArenaView {
       const slot = tower.slot;
       const visual = this.towers.get(slot);
       if (!visual) continue;
-      const { root, bar } = visual;
+      const { root, bar, crystal } = visual;
       const label = this.labels.get(slot)!;
       if (tower.hp > 0) {
         const kind = slot.kind === "king" ? "king" : "tower";
-        const top = root.position.clone().setY(bar - 1.2);
+        const king = slot.kind === "king";
+        const top = root.position.clone().setY(crystalY(king));
         this.watch(tower, tower.hp, tower.readyAt, top, tower.side, kind, now);
         const hit = this.watched.get(tower)!;
         const shake = Math.max(0, 1 - (now - hit.hitAt) / 140);
@@ -623,6 +635,10 @@ export class ArenaView {
         // Отдача при выстреле: башня коротко «приседает» и распрямляется.
         const kick = Math.max(0, 1 - (now - hit.shotAt) / 180);
         body?.scale.set(1 + 0.025 * kick, 1 - 0.04 * kick, 1 + 0.025 * kick);
+        // Кристалл медленно вращается, покачивается и вспыхивает при выстреле.
+        crystal.rotation.y = now / 700;
+        crystal.position.y = crystalY(king) + Math.sin(now / 520 + root.position.x) * 0.09;
+        crystal.scale.setScalar(1 + 0.35 * kick);
         this.fx.smolder(top, tower.hp / tower.maxHp, slot.area.width * 0.5, Math.min(delta, 0.1));
         flash(visual.flash, shake * 0.16);
         this.indicators.health(
@@ -912,16 +928,25 @@ export class ArenaView {
     if (hp < w.hp) w.hitAt = now;
     if (readyAt > w.readyAt) {
       w.shotAt = now;
-      this.fx.muzzle(top, id === "rune-obelisk" ? 0xffd77a : 0xfff0c0);
+      this.fx.muzzle(top, id === "rune-obelisk" ? 0xffd77a : SIDE_GLOW[side]);
       const aim = this.shots.get(key);
       if (aim) {
         const world = simToWorld(aim.pos, aim.height);
         const to = new THREE.Vector3(world.x, world.y, world.z);
-        const kind = id === "rune-obelisk" ? "orb" : "arrow";
-        this.fx.projectile(kind, top, to, now, () => {
-          this.fx.sparks(to, kind === "orb" ? 0xffd77a : 0xfff0c0, 7, 3);
-          this.onEvent?.({ type: "impact", id, pos: to });
-        });
+        // Обелиск бросает золотой шар, башни — заряд из кристалла цвета своей стороны.
+        const kind = id === "rune-obelisk" ? "orb" : "rune";
+        const color = kind === "orb" ? 0xffd77a : SIDE_GLOW[side];
+        this.fx.projectile(
+          kind,
+          top,
+          to,
+          now,
+          () => {
+            this.fx.sparks(to, color, 9, 3.5);
+            this.onEvent?.({ type: "impact", id, pos: to });
+          },
+          color,
+        );
       }
       this.onEvent?.({ type: "attack", id, side, pos: top.clone() });
     }
@@ -1168,21 +1193,54 @@ export class ArenaView {
       const first = cellToWorld(cells[0]!, this.grid.cfg);
       const last = cellToWorld(cells[cells.length - 1]!, this.grid.cfg);
       const root = new THREE.Group();
+      const body = new THREE.Group();
+      root.add(body);
       const size = tower.area.width;
       const king = tower.kind === "king";
-      const height = king ? 4.4 : 3.35;
-      const model = this.models.prop(`${tower.side}${tower.kind}`, size * 0.93, height);
+      const height = towerHeight(king);
+      // Восьмигранный каменный постамент с тёмным цоколем: башня стоит крепко и выше.
+      const plinth = new THREE.Mesh(
+        new THREE.CylinderGeometry(size * 0.5, size * 0.56, PLINTH, 8).translate(0, PLINTH / 2, 0),
+        new THREE.MeshLambertMaterial({ color: 0x9a958c }),
+      );
+      plinth.rotation.y = Math.PI / 8;
+      plinth.receiveShadow = true;
+      body.add(plinth);
+      const model = this.models.prop(`${tower.side}${tower.kind}`, size * 0.9, height);
       if (model) {
         if (tower.side === "player") model.rotation.y = Math.PI;
-        root.add(model);
+        model.position.y = PLINTH;
+        body.add(model);
       } else {
         const box = new THREE.Mesh(this.cube, this.materials[tower.side]);
         const h = king ? 2.2 : 1.6;
         box.scale.set(size - 0.3, h, size - 0.3);
         box.position.y = h / 2;
         box.castShadow = true;
-        root.add(box);
+        body.add(box);
       }
+      const flashy = ownMaterials(body);
+      // Рунный кристалл цвета стороны парит над крышей: из него башня стреляет.
+      const crystal = new THREE.Group();
+      const glowColor = SIDE_GLOW[tower.side];
+      const gem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(king ? 0.5 : 0.42, 0).scale(1, 1.7, 1),
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(glowColor).lerp(WHITE, 0.15) }),
+      );
+      gem.userData.noOutline = true;
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: glowTexture(),
+          color: glowColor,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      halo.scale.setScalar(king ? 3 : 2.5);
+      crystal.add(gem, halo);
+      crystal.position.y = crystalY(king);
+      body.add(crystal);
       const flag = this.models.prop(`${tower.side}Flag`, 1.05);
       if (flag) {
         this.waveFlag(flag);
@@ -1201,7 +1259,8 @@ export class ArenaView {
       this.towers.set(tower, {
         root,
         bar,
-        flash: model ? ownMaterials(model) : [],
+        flash: flashy,
+        crystal,
       });
       const label = document.createElement("span");
       label.className = "tower-hp";
