@@ -36,6 +36,8 @@ try {
   document.getElementById("seed")!.textContent = `Seed ${seed}`;
   const sim = new Simulation(new ArenaGrid(), seed);
   const bot = new Bot("enemy", seed);
+  // Только при разработке: доступ к бою из консоли браузера для проверки эффектов.
+  if (import.meta.env.DEV) Object.assign(window, { __sim: sim });
   const match = sim.match;
   const dialog = document.querySelector("dialog")!;
   dialog.oncancel = (event) => event.preventDefault();
@@ -98,6 +100,8 @@ try {
       finished = true;
       audio.stopMusic();
       audio.play(match.result === "player" ? "victory" : "defeat");
+      dialog.querySelector(".confetti")?.remove();
+      if (match.result === "player") dialog.append(confetti());
     }
     if (match.result) {
       document.getElementById("result")!.textContent = {
@@ -147,6 +151,24 @@ try {
     setTimeout(() => pop.remove(), 2200);
   };
   // Большая надпись посреди экрана: «×2 мана!», «Овертайм!».
+  /** Золотое и цветное конфетти над свитком победы. */
+  const confetti = () => {
+    const box = document.createElement("div");
+    box.className = "confetti";
+    const colors = ["#ffd45c", "#4fb2ff", "#ff6b5a", "#7be07b", "#fff3c4", "#c08cff"];
+    for (let i = 0; i < 70; i++) {
+      const piece = document.createElement("i");
+      piece.style.left = Math.random() * 100 + "%";
+      piece.style.background = colors[i % colors.length]!;
+      piece.style.setProperty("--drift", (Math.random() - 0.5) * 30 + "vw");
+      piece.style.setProperty("--spin", (Math.random() - 0.5) * 1440 + "deg");
+      piece.style.animationDuration = 1.8 + Math.random() * 1.8 + "s";
+      piece.style.animationDelay = Math.random() * 0.6 + "s";
+      if (i % 3 === 0) piece.style.borderRadius = "50%";
+      box.append(piece);
+    }
+    return box;
+  };
   const announce = (text: string, kind = "") => {
     const el = document.createElement("div");
     el.className = `announce ${kind}`;
@@ -225,21 +247,25 @@ try {
       if (!card) {
         info.textContent = "Перетащите карту на поле";
         document.body.classList.remove("over-arena");
+        // Карту отпустили: подсветка клетки и призрак не должны ждать движения мыши.
+        view.setHovered(null);
+        view.setGhost(null);
       }
       view.setShowPlacement(!!card || toggle.checked, card);
     },
     (handIndex, x, y) => {
       const raw = view.pick(x, y, true);
       const hit = raw && view.snap(raw);
-      if (!match.result && hit) audio.play("place");
-      if (!match.result && hit)
-        pending.push({
-          type: "play_card",
-          tick: sim.tickNumber,
-          side: "player",
-          handIndex,
-          pos: worldToSim(hit.world),
-        });
+      if (match.result || !hit) return false;
+      audio.play("place");
+      pending.push({
+        type: "play_card",
+        tick: sim.tickNumber,
+        side: "player",
+        handIndex,
+        pos: worldToSim(hit.world),
+      });
+      return true;
     },
   );
   updateHand();

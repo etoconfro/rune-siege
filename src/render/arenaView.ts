@@ -1,6 +1,7 @@
 import { griffinPlaceholder, type Animated, type Models } from "./models";
 import { Indicators } from "./indicators";
 import { landscape } from "./scenery";
+import { Butterflies } from "./ambient";
 import { buildTerrain, type Terrain } from "./terrain";
 import { facing, targetPosition } from "./facing";
 import { nearestAllowed, type GroundPoint } from "./placement";
@@ -130,6 +131,8 @@ interface Pawn {
   hp: number;
   bornAt: number;
   hitAt: number;
+  /** Когда поднялось последнее облачко пыли из-под ног. */
+  stepAt: number;
 }
 
 /** Башня или здание: что было на прошлом кадре, чтобы заметить выстрел и урон. */
@@ -137,6 +140,7 @@ interface Watch {
   hp: number;
   readyAt: number;
   hitAt: number;
+  shotAt: number;
 }
 
 export interface CellPick {
@@ -150,6 +154,7 @@ export class ArenaView {
   private readonly camera = new THREE.OrthographicCamera();
   private readonly placementOverlay: THREE.InstancedMesh;
   private readonly terrain: Terrain;
+  private readonly butterflies: Butterflies;
   private readonly placementSet: Set<number>;
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -198,6 +203,7 @@ export class ArenaView {
       grid.towers,
       this.renderer.capabilities.getMaxAnisotropy(),
     );
+    this.butterflies = new Butterflies(this.scene, grid.cfg);
     landscape(this.scene, models, grid.cfg);
     this.scene.add(sun);
 
@@ -511,6 +517,8 @@ export class ArenaView {
     this.effects(spells);
     const now = performance.now();
     this.terrain.update(now / 1000);
+    this.flagTime.value = now / 1000;
+    this.butterflies.update(now / 1000);
     const delta = (now - this.lastFrame) / 1000;
     this.lastFrame = now;
     if (this.ghost?.root.visible) for (const a of this.ghost.actors) a.update(delta, false, 0);
@@ -572,11 +580,16 @@ export class ArenaView {
         this.watch(tower, tower.hp, tower.readyAt, top, tower.side, kind, now);
         const hit = this.watched.get(tower)!;
         const shake = Math.max(0, 1 - (now - hit.hitAt) / 140);
-        root.children[0]?.position.set(
+        const body = root.children[0];
+        body?.position.set(
           (Math.random() - 0.5) * 0.12 * shake,
           0,
           (Math.random() - 0.5) * 0.12 * shake,
         );
+        // Отдача при выстреле: башня коротко «приседает» и распрямляется.
+        const kick = Math.max(0, 1 - (now - hit.shotAt) / 180);
+        body?.scale.set(1 + 0.025 * kick, 1 - 0.04 * kick, 1 + 0.025 * kick);
+        this.fx.smolder(top, tower.hp / tower.maxHp, slot.area.width * 0.5, Math.min(delta, 0.1));
         flash(visual.flash, shake * 0.16);
         this.indicators.health(
           root.position,
@@ -620,6 +633,8 @@ export class ArenaView {
     for (const [id, pawn] of this.pawns) {
       if (alive.has(id)) continue;
       if (pawn.dying === undefined)
+        this.fx.soul(pawn.root.position, pawn.root.userData.side as Side);
+      if (pawn.dying === undefined)
         this.onEvent?.({
           type: "death",
           id: pawn.root.userData.card as string,
@@ -662,6 +677,7 @@ export class ArenaView {
           hp: unit.hp,
           bornAt: now,
           hitAt: -1e9,
+          stepAt: now,
         };
         this.pawns.set(unit.id, pawn);
         const ground = simToWorld(unit.pos);
@@ -706,6 +722,12 @@ export class ArenaView {
         air ? 2.25 : 0,
       );
       root.position.set(w.x, w.y, w.z);
+      // Пыль из-под ног: у голема тяжёлые редкие шаги, у крыс — мелкие частые.
+      const stride = golem ? 620 : rat ? 260 : 400;
+      if (moving && !air && now - pawn.stepAt > stride) {
+        pawn.stepAt = now;
+        this.fx.footstep(root.position, golem ? 2.2 : rat ? 0.6 : 1, now, golem);
+      }
       // Появление: боец «приземляется» и пружинит. Попадание: короткое сплющивание.
       const born = Math.min(1, (now - pawn.bornAt) / 260);
       const hit = Math.max(0, 1 - (now - pawn.hitAt) / 130);
@@ -787,7 +809,7 @@ export class ArenaView {
   ) {
     let w = this.watched.get(key);
     if (!w) {
-      w = { hp, readyAt, hitAt: -1e9 };
+      w = { hp, readyAt, hitAt: -1e9, shotAt: -1e9 };
       this.watched.set(key, w);
     }
     if (hp < w.hp) {
@@ -795,6 +817,8 @@ export class ArenaView {
       w.hitAt = now;
     }
     if (readyAt > w.readyAt) {
+      w.shotAt = now;
+      this.fx.muzzle(top, id === "rune-obelisk" ? 0xffd77a : 0xfff0c0);
       const aim = this.shots.get(key);
       if (aim) {
         const world = simToWorld(aim.pos, aim.height);
@@ -931,6 +955,34 @@ export class ArenaView {
   }
 
   private highestBar = 0;
+  /** Время для шейдера флагов: полотнище колышется, древко стоит. */
+  private readonly flagTime = { value: 0 };
+  private readonly flagMaterials = new Map<THREE.Material, THREE.Material>();
+  private waveFlag(flag: THREE.Object3D) {
+    flag.traverse((node) => {
+      if (!(node instanceof THREE.Mesh) || Array.isArray(node.material)) return;
+      let material = this.flagMaterials.get(node.material);
+      if (!material) {
+        material = (node.material as THREE.Material).clone();
+        material.onBeforeCompile = (shader) => {
+          shader.uniforms.uTime = this.flagTime;
+          shader.vertexShader = shader.vertexShader
+            .replace("void main() {", "uniform float uTime;\nvoid main() {")
+            .replace(
+              "#include <begin_vertex>",
+              `#include <begin_vertex>
+              // Полотнище тянется от древка (z = 0) к z = -0.24: чем дальше, тем сильнее волна.
+              float cloth = clamp(-position.z / 0.24, 0.0, 1.0);
+              float phase = modelMatrix[3].x * 1.3 + modelMatrix[3].z;
+              transformed.x += sin(uTime * 5.0 + position.z * 26.0 + phase) * 0.035 * cloth;
+              transformed.y += sin(uTime * 3.1 + position.z * 17.0 + phase) * 0.01 * cloth;`,
+            );
+        };
+        this.flagMaterials.set(node.material, material);
+      }
+      node.material = material;
+    });
+  }
   private addTowers(): void {
     for (const tower of this.grid.towers) {
       const cells = rectCells(tower.area);
@@ -954,6 +1006,7 @@ export class ArenaView {
       }
       const flag = this.models.prop(`${tower.side}Flag`, 1.05);
       if (flag) {
+        this.waveFlag(flag);
         const sign = tower.lane === "left" ? -1 : 1;
         flag.rotation.y = (-sign * Math.PI) / 2;
         flag.position.set(sign * (size / 2 - 0.43), 0, size / 2 - 0.35);
@@ -966,7 +1019,11 @@ export class ArenaView {
         this.highestBar,
         bar * Math.cos(pitch) - root.position.z * Math.sin(pitch),
       );
-      this.towers.set(tower, { root, bar, flash: model ? ownMaterials(model) : [] });
+      this.towers.set(tower, {
+        root,
+        bar,
+        flash: model ? ownMaterials(model) : [],
+      });
       const label = document.createElement("span");
       label.className = "tower-hp";
       this.canvas.after(label);
