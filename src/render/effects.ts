@@ -471,6 +471,8 @@ export class Effects {
           0.22,
         );
       } else {
+        // Светлый след за болтом и стрелой: короткая гаснущая полоска искр.
+        this.glow.spawn(p, this.tmp2.set(0, 0, 0), 0x8a8270, 0.14, 0.07);
         d.scale.setScalar(f.kind === "arrow" ? 1.25 : 1);
         d.updateMatrix();
         if (bolts < this.bolts.instanceMatrix.count) this.bolts.setMatrixAt(bolts++, d.matrix);
@@ -543,6 +545,71 @@ export class Effects {
     rune.mesh.visible = true;
     rune.start = now;
     rune.radius = radius * 1.15;
+  }
+
+  /** Пыль из-под ног идущего бойца. heavy — тяжёлый шаг голема с кольцом по земле. */
+  footstep(pos: THREE.Vector3, size: number, now: number, heavy = false) {
+    for (let i = 0; i < (heavy ? 5 : 2); i++) {
+      const a = rand(0, Math.PI * 2);
+      const p = this.tmp.set(
+        pos.x + Math.cos(a) * 0.15 * size,
+        0.12,
+        pos.z + Math.sin(a) * 0.15 * size,
+      );
+      const v = this.tmp2.set(Math.cos(a) * 0.5 * size, rand(0.2, 0.5), Math.sin(a) * 0.5 * size);
+      this.smokePool.spawn(p, v, 0xd6c49c, rand(0.35, 0.55), rand(0.12, 0.2) * size, {
+        drag: 3,
+        grow: 1.2,
+      });
+    }
+    if (heavy) this.rings.show(pos, 0xe8d8b0, 0.32, 380, 0.3, 1.1, now);
+  }
+
+  /** Душа погибшего: светлые огоньки цвета стороны медленно уходят вверх. */
+  soul(pos: THREE.Vector3, side: "player" | "enemy") {
+    const color = side === "player" ? 0x8cc4ff : 0xffa08c;
+    for (let i = 0; i < 12; i++) {
+      const p = this.tmp.set(pos.x + rand(-0.3, 0.3), rand(0.5, 1.4), pos.z + rand(-0.3, 0.3));
+      const v = this.tmp2.set(rand(-0.25, 0.25), rand(1.2, 2.4), rand(-0.25, 0.25));
+      this.glow.spawn(p, v, i < 4 ? 0xfff6e0 : color, rand(0.7, 1.1), rand(0.08, 0.17), {
+        drag: 0.6,
+      });
+    }
+  }
+
+  /** Дым и огонь над раненой башней. ratio — доля HP. Вызывается каждый кадр. */
+  smolder(top: THREE.Vector3, ratio: number, width: number, dt: number) {
+    if (ratio > 0.6 || ratio <= 0) return;
+    const heat = 1 - ratio / 0.6;
+    if (Math.random() < (2.5 + heat * 8) * dt) {
+      const p = this.tmp.set(
+        top.x + rand(-0.35, 0.35) * width,
+        top.y + rand(-0.4, 0.1),
+        top.z + rand(-0.35, 0.35) * width,
+      );
+      const v = this.tmp2.set(rand(0.3, 0.6), rand(0.8, 1.3), rand(-0.15, 0.15));
+      const grey = heat > 0.5 ? 0x7a7570 : 0xb0aba5;
+      this.smokePool.spawn(p, v, grey, rand(1.6, 2.4), rand(0.14, 0.24), { drag: 0.3, grow: 4 });
+    }
+    if (ratio > 0.3) return;
+    if (Math.random() < 22 * dt) {
+      const p = this.tmp.set(
+        top.x + rand(-0.3, 0.3) * width,
+        top.y + rand(-0.3, 0.2),
+        top.z + rand(-0.3, 0.3) * width,
+      );
+      const v = this.tmp2.set(rand(-0.2, 0.2), rand(1, 2), rand(-0.2, 0.2));
+      const color = Math.random() < 0.5 ? 0xff7a26 : 0xffc04a;
+      this.glow.spawn(p, v, color, rand(0.35, 0.55), rand(0.26, 0.42), { drag: 1 });
+    }
+  }
+
+  /** Вспышка у бойницы при выстреле башни или здания. */
+  muzzle(pos: THREE.Vector3, color: THREE.ColorRepresentation = 0xfff0c0) {
+    for (let i = 0; i < 5; i++) {
+      const v = this.tmp2.set(rand(-1, 1), rand(0.2, 1), rand(-1, 1)).multiplyScalar(1.4);
+      this.glow.spawn(pos, v, color, rand(0.12, 0.2), rand(0.1, 0.18), { drag: 4 });
+    }
   }
 
   /** Ударная волна по земле. */

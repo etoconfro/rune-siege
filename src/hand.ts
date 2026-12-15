@@ -53,7 +53,8 @@ function paint(el: HTMLElement, card: Card) {
 export function mountHand(
   player: PlayerCards,
   highlight: (card: Card | null) => void,
-  drop: (index: number, x: number, y: number) => void,
+  /** Возвращает true, если карта сыграна. */
+  drop: (index: number, x: number, y: number) => boolean,
 ) {
   const hand = document.getElementById("hand")!;
   const next = document.getElementById("next")!;
@@ -85,7 +86,15 @@ export function mountHand(
       move(e);
       button.onpointermove = move;
       button.onpointerup = (event) => {
-        if (event.pointerId === active) drop(index, event.clientX, event.clientY);
+        if (event.pointerId !== active || !drop(index, event.clientX, event.clientY)) return;
+        // Сыгранная карта коротко вспыхивает в точке броска и «ныряет» в поле.
+        const dive = ghost.cloneNode(true) as HTMLElement;
+        dive.className = "card dive";
+        dive.style.left = event.clientX + "px";
+        dive.style.top = event.clientY + "px";
+        document.body.append(dive);
+        dive.addEventListener("animationend", () => dive.remove());
+        setTimeout(() => dive.remove(), 600);
       };
       button.onlostpointercapture = (event) => {
         if (event.pointerId !== active) return;

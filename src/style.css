@@ -1055,3 +1055,59 @@ body.hurry #time {
     display: none;
   }
 }
+
+/* ---------- Сыгранная карта «ныряет» в поле ---------- */
+.dive {
+  position: fixed;
+  z-index: 10;
+  width: 92px;
+  height: 116px;
+  pointer-events: none;
+  animation: dive 0.34s cubic-bezier(0.5, 0, 0.8, 0.4) forwards;
+}
+@keyframes dive {
+  0% {
+    transform: translate(-50%, -112%) rotate(-4deg) scale(1.04);
+    opacity: 0.95;
+    filter: brightness(1);
+  }
+  35% {
+    transform: translate(-50%, -80%) rotate(2deg) scale(1.1);
+    opacity: 1;
+    filter: brightness(1.7) drop-shadow(0 0 14px #ffe28a);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotate(12deg) scale(0.08);
+    opacity: 0;
+    filter: brightness(2.2) drop-shadow(0 0 18px #ffe28a);
+  }
+}
+
+/* ---------- Конфетти победы ---------- */
+.confetti {
+  position: absolute;
+  inset: -30vh -20vw auto;
+  height: 130vh;
+  overflow: hidden;
+  pointer-events: none;
+}
+.confetti i {
+  position: absolute;
+  top: -20px;
+  width: 9px;
+  height: 14px;
+  border-radius: 2px;
+  animation: confetti linear forwards;
+}
+@keyframes confetti {
+  to {
+    transform: translate(var(--drift), 135vh) rotate(var(--spin));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dive,
+  .confetti {
+    display: none;
+  }
+}
