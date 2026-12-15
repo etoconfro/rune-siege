@@ -1,0 +1,7 @@
+{
+  "attackMana": 8,
+  "minReactionSeconds": 0.5,
+  "maxReactionSeconds": 1.5,
+  "golemBackRows": 5,
+  "supportGap": 2
+}

@@ -68,7 +68,7 @@ it("заменяет только сыгранный слот и возвращ�
     expect(p.hand).toEqual([initial[0], next, ...initial.slice(2)]);
     expect(p.deck).toHaveLength(4);
     expect(p.deck.at(-1)).toEqual(played);
-    advance(sim, 280);
+    p.mana = 10; // Проверяем круговорот до того, как юниты успеют завершить матч.
   }
 });
 
@@ -126,12 +126,3 @@ it.each(["player", "enemy"] as const)(
     expect(sim.units[1]?.previous).toEqual(cellCenter({ col: 3, row }));
   },
 );
-
-it("тестовый страж бесплатен и не обходит границы размещения", () => {
-  const sim = new Simulation(grid);
-  const before = structuredClone(sim.players);
-  sim.spawnDebugGuard(cellCenter({ col: 3, row: 14 }));
-  sim.spawnDebugGuard(cellCenter({ col: 3, row: 17 }));
-  expect(sim.units.map((u) => u.card.id)).toEqual(["rune-guard"]);
-  expect(sim.players).toEqual(before);
-});

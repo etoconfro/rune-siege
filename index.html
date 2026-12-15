@@ -10,7 +10,12 @@
     <header>
       <h1>RUNE SIEGE</h1>
       <span id="version"></span>
-      <span id="status">Загрузка…</span>
+      <div class="scores">
+        <span class="blue">Вы ♛ <b id="player">0</b></span>
+        <div class="clock"><strong id="time">3:00</strong><small id="phase"></small></div>
+        <span class="red"><b id="enemy">0</b> ♛ Бот</span>
+      </div>
+      <small id="seed"></small>
       <label><input type="checkbox" id="show-placement" /> Зона</label>
     </header>
     <canvas id="scene"></canvas>
@@ -25,6 +30,11 @@
         </aside>
       </div>
     </footer>
+    <dialog aria-labelledby="result">
+      <h2 id="result"></h2>
+      <p id="final-score"></p>
+      <button id="again" autofocus>Ещё раз</button>
+    </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

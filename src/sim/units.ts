@@ -1,6 +1,7 @@
 import { attack, createTower, nearestEnemy, type Fighter, type Tower } from "./combat";
 import { BattleGrid, distanceSquared, path, route, type Route } from "./navigation";
-import { cards, PlayerCards, type Card } from "./cards";
+import { Match } from "./match";
+import { PlayerCards, type Card } from "./cards";
 import { ArenaGrid, cellCenter, simToCell, type Side, type SimPos } from "../shared/grid";
 import { SeededRandom, TICK_RATE, type GameCommand } from "./core";
 
@@ -55,7 +56,7 @@ function advance(unit: MovingUnit): void {
 
 export class Simulation {
   private active: MovingUnit[] = [];
-  private currentTick = 0;
+  readonly match = new Match();
   private nextId = 1;
   readonly grid: BattleGrid;
   private readonly defenses: Tower[];
@@ -75,18 +76,7 @@ export class Simulation {
     return this.active;
   }
   get tickNumber(): number {
-    return this.currentTick;
-  }
-
-  // Только для ручной проверки противника на технической странице.
-  spawnDebugGuard(pos: SimPos): void {
-    const cell = simToCell(pos, this.grid.cfg);
-    if (cell && this.grid.canPlaceUnit(cell, "enemy"))
-      this.summon(
-        cards.find((card) => card.id === "rune-guard")!,
-        "enemy",
-        cellCenter(cell, this.grid.cfg),
-      );
+    return this.match.tick;
   }
 
   private summon(card: Card, side: Side, origin: SimPos): void {
@@ -107,8 +97,9 @@ export class Simulation {
   }
 
   tick(commands: readonly GameCommand[] = []): void {
+    if (this.match.result) return;
     for (const { tick, side, pos, handIndex } of commands) {
-      if (tick !== this.currentTick) continue;
+      if (tick !== this.tickNumber) continue;
       const cell = simToCell(pos, this.grid.cfg);
       if (!cell || !this.grid.canPlaceUnit(cell, side)) continue;
       const card = this.players[side].play(handIndex);
@@ -116,15 +107,20 @@ export class Simulation {
     }
     // Башни получили первые ID. Урон применяется сразу, погибшие пропускают ход.
     for (const tower of this.defenses) {
-      if (tower.hp === 0 || !tower.enabled || tower.readyAt > this.currentTick) continue;
+      if (tower.hp === 0 || !tower.enabled || tower.readyAt > this.tickNumber) continue;
       const enemy = nearestEnemy(tower, this.active, tower.attackRadius);
-      if (enemy) attack(tower, enemy, this.currentTick);
+      if (enemy) attack(tower, enemy, this.tickNumber);
     }
-    for (const unit of this.active) if (unit.hp > 0) this.act(unit);
+    for (const unit of this.active) {
+      if (unit.hp > 0) this.act(unit);
+      if (this.match.result) break;
+    }
     this.active = this.active.filter((unit) => unit.hp > 0);
-    this.currentTick++;
-    this.players.player.regenerate(this.currentTick);
-    this.players.enemy.regenerate(this.currentTick);
+    if (!this.match.result) {
+      this.players.player.regenerate(this.match.doubleMana);
+      this.players.enemy.regenerate(this.match.doubleMana);
+    }
+    this.match.finishTick(this.defenses);
   }
 
   private act(unit: MovingUnit): void {
@@ -132,7 +128,7 @@ export class Simulation {
     const enemy = unit.card.target === "any" && nearestEnemy(unit, this.active, unit.aggroRadius);
     const range = unit.attackRadius ** 2;
     if (enemy) {
-      if (distanceSquared(unit.pos, enemy.pos) <= range) attack(unit, enemy, this.currentTick);
+      if (distanceSquared(unit.pos, enemy.pos) <= range) attack(unit, enemy, this.tickNumber);
       else chase(this.grid, unit, enemy);
       return;
     }
@@ -146,11 +142,12 @@ export class Simulation {
       advance(unit);
       return;
     }
-    if (unit.readyAt > this.currentTick) return;
-    attack(unit, tower, this.currentTick);
+    if (unit.readyAt > this.tickNumber) return;
+    attack(unit, tower, this.tickNumber);
     tower.enabled = true;
     if (tower.hp === 0) {
       this.grid.destroy(tower.slot);
+      this.match.destroyed(tower);
       if (tower.slot.kind === "side") {
         const king = this.defenses.find((t) => t.side === tower.side && t.slot.kind === "king");
         if (king) king.enabled = true;
