@@ -3,20 +3,41 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#1d140e" />
     <title>RUNE SIEGE</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="crown" viewBox="0 0 24 24">
+        <path d="M2.5 8 7 12l5-7 5 7 4.5-4-2 11h-15Z" />
+        <path class="band" d="M5 17.5h14" />
+      </symbol>
+    </svg>
     <header>
-      <h1>RUNE SIEGE</h1>
-      <span id="version"></span>
-      <div class="scores">
-        <span class="blue">Вы ♛ <b id="player">0</b></span>
-        <div class="clock"><strong id="time">3:00</strong><small id="phase"></small></div>
-        <span class="red"><b id="enemy">0</b> ♛ Бот</span>
+      <div class="brand">
+        <h1>RUNE SIEGE</h1>
+        <span id="version"></span>
       </div>
-      <small id="seed"></small>
+      <div class="scores">
+        <div class="team blue">
+          <span class="who">Вы</span>
+          <span class="badge"
+            ><svg><use href="#crown" /></svg><b id="player">0</b></span
+          >
+        </div>
+        <div class="clock"><strong id="time">3:00</strong><small id="phase"></small></div>
+        <div class="team red">
+          <span class="badge"
+            ><b id="enemy">0</b><svg><use href="#crown" /></svg
+          ></span>
+          <span class="who">Бот</span>
+        </div>
+      </div>
       <div class="toggles">
+        <label title="Показать, куда можно ставить карты"
+          ><input type="checkbox" id="show-placement" /> Зона</label
+        >
         <button
           id="sfx-toggle"
           class="toggle"
@@ -33,13 +54,20 @@
           aria-label="Музыка"
           title="Музыка"
         ></button>
-        <label><input type="checkbox" id="show-placement" /> Зона</label>
       </div>
+      <small id="seed"></small>
+      <div id="enemy-plays" class="enemy-plays" aria-live="polite"></div>
     </header>
     <canvas id="scene"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
     <footer>
       <div id="cell-info">Наведите на клетку</div>
-      <div class="mana"><strong id="amount"></strong><meter id="mana" min="0"></meter></div>
+      <div class="mana">
+        <div class="gem"><strong id="amount"></strong></div>
+        <div class="bar" id="mana" role="meter" aria-label="Мана" aria-valuemin="0">
+          <span class="fill"></span>
+        </div>
+      </div>
       <div class="row">
         <div id="hand"></div>
         <aside>
@@ -49,6 +77,9 @@
       </div>
     </footer>
     <dialog aria-labelledby="result">
+      <div class="crest" aria-hidden="true">
+        <svg><use href="#crown" /></svg>
+      </div>
       <h2 id="result"></h2>
       <p id="final-score"></p>
       <button id="again" autofocus>Ещё раз</button>

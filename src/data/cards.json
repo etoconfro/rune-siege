@@ -13,6 +13,7 @@
       "attackRadius": 1,
       "aggroRadius": 4,
       "cooldownTicks": 24,
+      "radius": 0.38,
       "movement": "ground",
       "attacks": "ground"
     }
@@ -31,6 +32,7 @@
       "attackRadius": 5.5,
       "aggroRadius": 6,
       "cooldownTicks": 24,
+      "radius": 0.35,
       "movement": "ground",
       "attacks": "both"
     }
@@ -49,6 +51,7 @@
       "attackRadius": 1,
       "aggroRadius": 0,
       "cooldownTicks": 30,
+      "radius": 0.6,
       "movement": "ground",
       "attacks": "ground"
     }
@@ -67,6 +70,7 @@
       "attackRadius": 1,
       "aggroRadius": 3,
       "cooldownTicks": 14,
+      "radius": 0.25,
       "movement": "ground",
       "attacks": "ground"
     }
@@ -85,6 +89,7 @@
       "attackRadius": 1.5,
       "aggroRadius": 5,
       "cooldownTicks": 22,
+      "radius": 0.45,
       "movement": "air",
       "attacks": "both"
     }

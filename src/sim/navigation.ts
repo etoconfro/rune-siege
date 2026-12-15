@@ -1,6 +1,7 @@
 import type { Card } from "./cards";
 import {
   ArenaGrid,
+  buildingFootprint,
   cellCenter,
   laneOfCol,
   rectCells,
@@ -27,6 +28,19 @@ export class BattleGrid extends ArenaGrid {
     this.revision++;
   }
 
+  /** Клетки, где стоят наземные бойцы. Туда нельзя ставить карты; проходимость та же. */
+  private crowd = new Set<number>();
+  /** Растёт при каждом изменении занятых бойцами клеток (для подсветки). */
+  crowdRevision = 0;
+  setCrowd(cells: ReadonlySet<number>) {
+    if (cells.size === this.crowd.size && [...cells].every((c) => this.crowd.has(c))) return;
+    this.crowd = new Set(cells);
+    this.crowdRevision++;
+  }
+  crowded(cell: GridPos) {
+    return this.crowd.has(cell.row * this.cfg.width + cell.col);
+  }
+
   override canPlaceBuilding(
     anchor: GridPos,
     size: number,
@@ -34,7 +48,10 @@ export class BattleGrid extends ArenaGrid {
     occupied: readonly CellRect[] = [],
     opened: ReadonlySet<Lane> = this.opened[side],
   ) {
-    return super.canPlaceBuilding(anchor, size, side, occupied, opened);
+    return (
+      super.canPlaceBuilding(anchor, size, side, occupied, opened) &&
+      !rectCells(buildingFootprint(anchor, size)).some((c) => this.crowded(c))
+    );
   }
 
   canPlay(card: Card, pos: SimPos, side: Side) {
@@ -57,7 +74,7 @@ export class BattleGrid extends ArenaGrid {
     side: Side,
     openedLanes: ReadonlySet<Lane> = this.opened[side],
   ): boolean {
-    return super.canPlaceUnit(cell, side, openedLanes);
+    return super.canPlaceUnit(cell, side, openedLanes) && !this.crowded(cell);
   }
 
   override placementCells(

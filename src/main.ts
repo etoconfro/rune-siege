@@ -1,12 +1,12 @@
 import { Models } from "./render/models";
 import { GameAudio, type SoundName } from "./audio";
-import type { Card } from "./sim/cards";
+import { cards, type Card } from "./sim/cards";
 import { Simulation } from "./sim/units";
 import { TICK_RATE, type GameCommand } from "./sim/core";
 import { ArenaView } from "./render/arenaView";
 import { ArenaGrid, worldToSim } from "./shared/grid";
 import { Bot, botState } from "./ai/bot";
-import { mountHand } from "./hand";
+import { cardArt, mountHand } from "./hand";
 
 declare const __APP_VERSION__: string;
 
@@ -67,8 +67,16 @@ try {
       : match.doubleMana
         ? "×2 мана"
         : "";
-    for (const side of ["player", "enemy"] as const)
-      document.getElementById(side)!.textContent = String(match.crowns[side]);
+    for (const side of ["player", "enemy"] as const) {
+      const el = document.getElementById(side)!;
+      const text = String(match.crowns[side]);
+      if (el.textContent === text) continue;
+      el.textContent = text;
+      el.classList.remove("bump");
+      void el.offsetWidth;
+      el.classList.add("bump");
+    }
+    document.body.classList.toggle("overtime", match.overtime);
     if (match.crowns.player + match.crowns.enemy > crowns.player + crowns.enemy)
       audio.play("crown");
     crowns = { ...match.crowns };
@@ -88,8 +96,9 @@ try {
         enemy: "Поражение",
         draw: "Ничья",
       }[match.result];
+      dialog.dataset.result = match.result;
       document.getElementById("final-score")!.textContent =
-        `Вы ♛ ${match.crowns.player} — ${match.crowns.enemy} ♛ Бот`;
+        `Вы ${match.crowns.player} : ${match.crowns.enemy} Бот`;
       dialog.showModal();
     }
   };
@@ -104,20 +113,40 @@ try {
     "stone-golem": "golem",
     griffin: "griffin",
     crossbowman: "crossbow",
-    tower: "arrow",
-    king: "arrow",
     "rune-obelisk": "orb",
+  };
+  // Сыгранная противником карта выезжает вверху экрана, под шапкой, и не закрывает бой.
+  const enemyPlays = document.getElementById("enemy-plays")!;
+  const showEnemyCard = (id: string) => {
+    const card = cards.find((c) => c.id === id);
+    if (!card) return;
+    const pop = document.createElement("div");
+    pop.className = `play-pop ${card.type}`;
+    const pic = document.createElement("i");
+    const url = cardArt(id);
+    if (url) pic.style.backgroundImage = `url("${url}")`;
+    const cost = document.createElement("b");
+    cost.textContent = String(card.cost);
+    const name = document.createElement("span");
+    name.textContent = card.name;
+    pop.append(pic, cost, name);
+    enemyPlays.prepend(pop);
+    while (enemyPlays.children.length > 3) enemyPlays.lastElementChild!.remove();
+    // Запасной таймер: при «уменьшить движение» анимации нет и события конца тоже.
+    setTimeout(() => pop.remove(), 2200);
   };
   view.onEvent = (event) => {
     switch (event.type) {
       case "spawn":
+        if (event.side === "enemy") showEnemyCard(event.id);
         return audio.play("spawn");
       case "attack": {
         const sound = attackSounds[event.id];
         return sound && audio.play(sound);
       }
       case "impact":
-        return audio.play("impact");
+        // Стрелы башен стреляют постоянно — их не озвучиваем.
+        return event.id === "tower" || event.id === "king" ? undefined : audio.play("impact");
       case "death":
         return audio.play("death");
       case "tower-destroyed":
@@ -125,6 +154,7 @@ try {
       case "building-destroyed":
         return audio.play("building");
       case "fireball":
+        if (event.side === "enemy") showEnemyCard("fire-rune");
         return audio.play("whistle", 1);
       case "explosion":
         return audio.play("explosion");
@@ -172,10 +202,15 @@ try {
       (dragging
         ? grid.canPlay(dragging, worldToSim(hit.world), "player")
         : grid.canPlaceUnit(hit.cell, "player"));
-    view.setHovered(hit);
-    info.textContent = cell
-      ? `Клетка ${cell.col}, ${cell.row} · ${grid.terrainAt(cell)} · ${valid ? "можно ставить" : "нельзя ставить"}`
-      : "Перетащите карту на поле";
+    // Клетки видны только пока игрок держит карту.
+    view.setHovered(dragging ? hit : null);
+    info.textContent = !dragging
+      ? "Перетащите карту на поле"
+      : !cell
+        ? "Отпустите над полем"
+        : valid
+          ? "Отпустите, чтобы поставить"
+          : "Сюда нельзя — карта встанет у края зоны";
   });
 
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());

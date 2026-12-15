@@ -79,6 +79,10 @@ export class PlayerCards {
   }
 
   #progress = 0;
+  /** Доля пути до следующей единицы маны (0–1). Только для показа полоски. */
+  get manaProgress(): number {
+    return this.mana >= maxMana ? 0 : Math.min(1, this.#progress / interval);
+  }
   regenerate(doubleMana: boolean): void {
     this.#progress += doubleMana ? 2 : 1;
     if (this.#progress >= interval) {

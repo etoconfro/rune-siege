@@ -25,19 +25,29 @@ const art = new Set([
   "fire-rune",
 ]);
 
+/** Адрес обложки карты или undefined, если её нет. */
+export function cardArt(id: string) {
+  return art.has(id) ? `${import.meta.env.BASE_URL}cards/${id}.webp` : undefined;
+}
+
 function paint(el: HTMLElement, card: Card) {
   if (el.dataset.id === card.id) return;
   el.dataset.id = card.id;
   const picture = art.has(card.id);
   el.classList.toggle("art", picture);
-  el.style.backgroundImage = picture
-    ? `linear-gradient(transparent 50%, rgb(8 10 20 / 0.85)), url("${import.meta.env.BASE_URL}cards/${card.id}.webp")`
-    : "";
+  el.dataset.type = card.type;
   el.innerHTML = picture
-    ? `<b></b><i></i><span></span>`
-    : `<b></b><svg aria-hidden="true" viewBox="0 0 32 32"><path d="${paths[card.id]}"/></svg><span></span>`;
+    ? `<i class="pic"></i><b></b><span></span>`
+    : `<i class="pic"><svg aria-hidden="true" viewBox="0 0 32 32"><path d="${paths[card.id]}"/></svg></i><b></b><span></span>`;
+  if (picture)
+    el.querySelector<HTMLElement>(".pic")!.style.backgroundImage =
+      `url("${import.meta.env.BASE_URL}cards/${card.id}.webp")`;
   el.querySelector("b")!.textContent = String(card.cost);
   el.querySelector("span")!.textContent = card.name;
+  // Короткая анимация появления новой карты в руке.
+  el.classList.remove("dealt");
+  void el.offsetWidth;
+  el.classList.add("dealt");
 }
 
 export function mountHand(
@@ -47,9 +57,12 @@ export function mountHand(
 ) {
   const hand = document.getElementById("hand")!;
   const next = document.getElementById("next")!;
-  const meter = document.querySelector("meter")!;
+  const bar = document.getElementById("mana")!;
+  const fill = bar.querySelector<HTMLElement>(".fill")!;
   const amount = document.getElementById("amount")!;
-  meter.max = maxMana;
+  bar.setAttribute("aria-valuemax", String(maxMana));
+  bar.style.setProperty("--segments", String(maxMana));
+  let shownMana = -1;
   let active: number | undefined;
   const buttons = player.hand.map((_, index) => {
     const button = document.createElement("button");
@@ -86,9 +99,19 @@ export function mountHand(
     return button;
   });
   return () => {
-    if (meter.value !== player.mana || !amount.textContent) {
-      meter.value = player.mana;
-      amount.textContent = `Мана ${player.mana} / ${maxMana}`;
+    // Полоска заполняется плавно: целые деления плюс доля следующего.
+    const level = (player.mana + player.manaProgress) / maxMana;
+    fill.style.transform = `scaleX(${level})`;
+    if (shownMana !== player.mana) {
+      if (player.mana > shownMana && shownMana >= 0) {
+        amount.classList.remove("pulse");
+        void amount.offsetWidth;
+        amount.classList.add("pulse");
+      }
+      shownMana = player.mana;
+      amount.textContent = String(player.mana);
+      bar.setAttribute("aria-valuenow", String(player.mana));
+      bar.classList.toggle("full", player.mana >= maxMana);
     }
     buttons.forEach((button, i) => {
       const card = player.hand[i]!;

@@ -32,7 +32,11 @@ it.each([
   sim.tick([
     { type: "play_card", side: "player", handIndex, tick: 0, pos: cellCenter({ col: 3, row: 14 }) },
   ]);
-  while (sim.tickNumber < 100 && !sim.grid.isOwnHalf(simToCell(sim.units[0]!.pos)!, "enemy")) {
+  // Своре нужен хотя бы один боец на половине бота: крысы идут строем.
+  while (
+    sim.tickNumber < 100 &&
+    !sim.units.some((u) => sim.grid.isOwnHalf(simToCell(u.pos)!, "enemy"))
+  ) {
     expect(bot.decide(botState(sim, "enemy"))).toEqual([]);
     sim.tick();
   }
@@ -226,7 +230,8 @@ it.each(["крысы", "три юнита"])("бот наводит руну н�
         tick: 0,
         side: "player" as const,
         handIndex: i,
-        pos: cellCenter({ col: 3, row: 8 }),
+        // Стражи рядом, а не в одной клетке: занятая клетка закрыта для новых карт.
+        pos: cellCenter({ col: 2 + i, row: 8 }),
       };
     }),
   );

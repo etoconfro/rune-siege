@@ -284,7 +284,7 @@ export class Effects {
       false,
     );
     this.debrisPool.mesh.castShadow = true;
-    this.rings = new Decals(scene, new THREE.RingGeometry(0.82, 1, 48), 12, true, 0.09);
+    this.rings = new Decals(scene, new THREE.RingGeometry(0.82, 1, 48), 28, true, 0.09);
     this.scorches = new Decals(scene, new THREE.CircleGeometry(1, 32), 8, false, 0.07);
 
     // Болт: древко и наконечник, вдоль +Z. Цвета в вершинах — один вызов на все болты.
@@ -439,6 +439,22 @@ export class Effects {
       const v = new THREE.Vector3(rand(-0.6, 0.6), rand(0.8, 1.6), rand(-0.6, 0.6));
       this.smokePool.spawn(p, v, color, rand(0.6, 0.9), rand(0.4, 0.65), { drag: 2, grow: 1.2 });
     }
+  }
+
+  /** Появление бойца или здания: кольцо цвета стороны, золотая волна и искры вверх. */
+  summon(pos: THREE.Vector3, side: "player" | "enemy", now: number, radius = 1.1) {
+    const ground = pos.clone().setY(0);
+    this.rings.show(
+      ground,
+      side === "player" ? 0x5aa8ff : 0xff6a55,
+      0.95,
+      520,
+      radius * 0.3,
+      radius * 1.4,
+      now,
+    );
+    this.rings.show(ground, 0xffe7a0, 0.8, 360, radius * 0.1, radius, now);
+    this.sparks(ground.clone().setY(0.3), side === "player" ? 0xbfe0ff : 0xffd0c0, 10, 3);
   }
 
   /** Ударная волна по земле. */
