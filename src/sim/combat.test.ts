@@ -140,7 +140,9 @@ it("разрушение освобождает клетки, включает �
     expect(grid.isWalkable(c)).toBe(false);
   }
   until(sim, () => king.hp < king.maxHp);
-  until(sim, () => sim.towers.every((t) => t.side === "player" || t.hp === 0));
+  until(sim, () => king.hp === 0);
+  expect(sim.match.result).toBe("player");
+  expect(sim.match.crowns.player).toBe(3);
   const last = sim.units[0]!.pos;
   sim.tick();
   expect(sim.units[0]!.pos).toEqual(last);

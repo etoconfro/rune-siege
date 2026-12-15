@@ -35,8 +35,13 @@ export class PlayerCards {
     this.hand = this.deck.splice(0, rules.handSize);
   }
 
-  regenerate(completedTicks: number): void {
-    if (completedTicks % interval === 0 && this.mana < maxMana) this.mana++;
+  #progress = 0;
+  regenerate(doubleMana: boolean): void {
+    this.#progress += doubleMana ? 2 : 1;
+    if (this.#progress >= interval) {
+      this.#progress -= interval;
+      if (this.mana < maxMana) this.mana++;
+    }
   }
 
   play(index: number): Card | undefined {
