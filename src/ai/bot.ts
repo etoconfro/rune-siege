@@ -124,7 +124,8 @@ export class Bot {
     const intent = cluster
       ? "spell"
       : threat
-        ? `defend-${threat.id}`
+        ? // Свора — одна угроза: не сбрасываем задержку, когда «первой» становится другая крыса.
+          `defend-${threat.card.id}`
         : this.supportLane
           ? "support"
           : "attack";
