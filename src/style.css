@@ -424,8 +424,9 @@ footer {
   cursor: grab;
   -webkit-touch-callout: none;
   transition:
-    transform 0.15s cubic-bezier(0.3, 1.4, 0.5, 1),
-    filter 0.2s;
+    transform 0.1s cubic-bezier(0.3, 1.6, 0.5, 1),
+    box-shadow 0.1s,
+    filter 0.15s;
 }
 .card[data-type="spell"] {
   background: linear-gradient(160deg, #ffd9b8, #ff9a5c 30%, #b6461c 75%, #6d2410);
@@ -501,9 +502,25 @@ footer {
 .card:disabled b {
   background: radial-gradient(circle at 35% 30%, #ddd, #777 50%, #333);
 }
-.held {
+/* Нажатие: карта сразу вдавливается. Выбор касанием: карта поднята и светится. */
+.card.pressed {
+  transform: translateY(3px) scale(0.94);
+  transition-duration: 0.05s;
+}
+.card.selected,
+.card.selected:hover {
+  transform: translateY(-16px) scale(1.07);
+  box-shadow:
+    0 0 0 3px #fff3c4,
+    0 0 22px 6px rgb(255 214 110 / 0.85),
+    0 10px 16px rgb(0 0 0 / 0.5);
+  z-index: 2;
+}
+.card.held,
+.card.held.selected {
   opacity: 0.35;
   transform: translateY(4px) scale(0.96);
+  box-shadow: none;
 }
 .over-arena .ghost {
   opacity: 0;

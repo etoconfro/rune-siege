@@ -65,6 +65,23 @@ export function mountHand(
   bar.style.setProperty("--segments", String(maxMana));
   let shownMana = -1;
   let active: number | undefined;
+  /** Карта, выбранная касанием: она приподнята, и следующее касание поля ставит её. */
+  let selected: number | undefined;
+  const select = (index: number | undefined) => {
+    selected = index;
+    buttons.forEach((b, i) => b.classList.toggle("selected", i === index));
+    highlight(index === undefined ? null : player.hand[index]!);
+  };
+  // Карта «ныряет» в поле в точке броска.
+  const dive = (source: HTMLElement, x: number, y: number) => {
+    const el = source.cloneNode(true) as HTMLElement;
+    el.className = "card dive";
+    el.style.left = x + "px";
+    el.style.top = y + "px";
+    document.body.append(el);
+    el.addEventListener("animationend", () => el.remove());
+    setTimeout(() => el.remove(), 600);
+  };
   const buttons = player.hand.map((_, index) => {
     const button = document.createElement("button");
     button.className = "card";
@@ -73,39 +90,60 @@ export function mountHand(
       if (active !== undefined || e.button !== 0 || button.disabled) return;
       active = e.pointerId;
       button.setPointerCapture(active);
+      const startX = e.clientX,
+        startY = e.clientY;
+      let dragged = false;
       const ghost = button.cloneNode(true) as HTMLElement;
-      ghost.classList.add("ghost");
+      ghost.className = "card ghost";
+      ghost.style.display = "none";
       document.body.append(ghost);
-      button.classList.add("held");
+      // Реакция сразу: карта вдавливается под пальцем, поле показывает, куда можно ставить.
+      button.classList.add("pressed");
       highlight(player.hand[index]!);
       const move = (event: PointerEvent) => {
         if (event.pointerId !== active) return;
+        if (!dragged && Math.hypot(event.clientX - startX, event.clientY - startY) > 8) {
+          dragged = true;
+          ghost.style.display = "";
+          button.classList.add("held");
+        }
         ghost.style.left = event.clientX + "px";
         ghost.style.top = event.clientY + "px";
       };
-      move(e);
       button.onpointermove = move;
+      let tapped = false;
       button.onpointerup = (event) => {
-        if (event.pointerId !== active || !drop(index, event.clientX, event.clientY)) return;
-        // Сыгранная карта коротко вспыхивает в точке броска и «ныряет» в поле.
-        const dive = ghost.cloneNode(true) as HTMLElement;
-        dive.className = "card dive";
-        dive.style.left = event.clientX + "px";
-        dive.style.top = event.clientY + "px";
-        document.body.append(dive);
-        dive.addEventListener("animationend", () => dive.remove());
-        setTimeout(() => dive.remove(), 600);
+        if (event.pointerId !== active) return;
+        if (!dragged) {
+          // Касание без перетаскивания: выбрать карту или снять выбор.
+          tapped = true;
+          return;
+        }
+        if (!drop(index, event.clientX, event.clientY)) return;
+        selected = undefined;
+        dive(ghost, event.clientX, event.clientY);
       };
       button.onlostpointercapture = (event) => {
         if (event.pointerId !== active) return;
         ghost.remove();
-        button.classList.remove("held");
-        highlight(null);
+        button.classList.remove("held", "pressed");
         active = undefined;
         button.onpointermove = button.onpointerup = button.onlostpointercapture = null;
+        if (tapped) select(selected === index ? undefined : index);
+        else select(selected === index ? undefined : selected);
       };
     };
     return button;
+  });
+  // Выбранная касанием карта ставится касанием поля.
+  window.addEventListener("pointerup", (e) => {
+    if (selected === undefined || active !== undefined) return;
+    if (!(e.target instanceof HTMLCanvasElement)) return;
+    const button = buttons[selected]!;
+    if (button.disabled || !drop(selected, e.clientX, e.clientY)) return;
+    const ghost = button.cloneNode(true) as HTMLElement;
+    select(undefined);
+    dive(ghost, e.clientX, e.clientY);
   });
   return () => {
     // Полоска заполняется плавно: целые деления плюс доля следующего.
@@ -132,6 +170,7 @@ export function mountHand(
         button.classList.add("ready");
       }
       button.disabled = locked;
+      if (locked && selected === i) select(undefined);
       const need = locked
         ? Math.min(1, (card.cost - player.mana - player.manaProgress) / card.cost)
         : 0;

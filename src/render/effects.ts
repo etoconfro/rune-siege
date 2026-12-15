@@ -300,6 +300,13 @@ export class Effects {
   private readonly orbs: THREE.InstancedMesh;
   private readonly flights: Flight[] = [];
   private readonly runes: Rune[] = [];
+  private readonly slashes: {
+    mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    start: number;
+    yaw: number;
+    size: number;
+  }[] = [];
+  private nextSlash = 0;
   private nextRune = 0;
   private readonly meteors: Meteor[] = [];
   private readonly meteorPool: THREE.Group[] = [];
@@ -406,6 +413,27 @@ export class Effects {
       mesh.renderOrder = 4;
       scene.add(mesh);
       this.runes.push({ mesh, start: 0, radius: 1 });
+    }
+    // След меча: дуга перед бойцом, центр дуги смотрит вперёд (+Z).
+    const arc = new THREE.RingGeometry(0.55, 1, 28, 1, -Math.PI / 2 - 1.1, 2.2).rotateX(
+      -Math.PI / 2,
+    );
+    for (let i = 0; i < 8; i++) {
+      const mesh = new THREE.Mesh(
+        arc,
+        new THREE.MeshBasicMaterial({
+          color: 0xfff1c4,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        }),
+      );
+      mesh.visible = false;
+      mesh.renderOrder = 5;
+      scene.add(mesh);
+      this.slashes.push({ mesh, start: 0, yaw: 0, size: 1 });
     }
     this.flash.position.set(0, -50, 0);
     scene.add(this.flash);
@@ -610,6 +638,22 @@ export class Effects {
       const v = this.tmp2.set(rand(-1, 1), rand(0.2, 1), rand(-1, 1)).multiplyScalar(1.4);
       this.glow.spawn(pos, v, color, rand(0.12, 0.2), rand(0.1, 0.18), { drag: 4 });
     }
+  }
+
+  /** Взмах оружия: светлая дуга проносится перед бойцом. yaw — куда он смотрит. */
+  slash(
+    pos: THREE.Vector3,
+    yaw: number,
+    now: number,
+    size = 1,
+    color: THREE.ColorRepresentation = 0xfff1c4,
+  ) {
+    const item = this.slashes[this.nextSlash]!;
+    this.nextSlash = (this.nextSlash + 1) % this.slashes.length;
+    Object.assign(item, { start: now, yaw, size });
+    item.mesh.position.copy(pos);
+    item.mesh.material.color.set(color);
+    item.mesh.visible = true;
   }
 
   /** Ударная волна по земле. */
@@ -820,6 +864,18 @@ export class Effects {
       rune.mesh.rotation.y = t * 1.2;
       rune.mesh.scale.setScalar(rune.radius * (0.7 + 0.3 * Math.min(1, t * 5)));
       rune.mesh.material.opacity = Math.min(1, t * 8) * (1 - t) ** 1.5;
+    }
+    for (const item of this.slashes) {
+      if (!item.mesh.visible) continue;
+      const t = (now - item.start) / 170;
+      if (t >= 1) {
+        item.mesh.visible = false;
+        continue;
+      }
+      const e = 1 - (1 - t) ** 3;
+      item.mesh.rotation.y = item.yaw + 0.8 - 1.6 * e;
+      item.mesh.scale.setScalar(item.size * (0.85 + 0.25 * e));
+      item.mesh.material.opacity = 0.95 * (1 - t) ** 1.4;
     }
     const ft = (now - this.flashStart) / 320;
     this.flash.intensity = ft < 1 ? this.flashPower * (1 - ft) ** 2 : 0;
