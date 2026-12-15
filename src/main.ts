@@ -1,3 +1,5 @@
+import { Simulation } from "./sim/units";
+import { TICK_RATE, type GameCommand } from "./sim/core";
 import { ArenaView } from "./render/arenaView";
 import { ArenaGrid, cellCenter, type GridPos } from "./shared/grid";
 
@@ -11,6 +13,8 @@ $<HTMLSpanElement>("version").textContent = `v${__APP_VERSION__}`;
 
 try {
   const grid = new ArenaGrid();
+  const sim = new Simulation(grid);
+  const pending: GameCommand[] = [];
   const view = new ArenaView($<HTMLCanvasElement>("scene"), grid);
 
   const describe = (cell: GridPos): string => {
@@ -33,10 +37,19 @@ try {
   });
 
   window.addEventListener("pointerdown", (e) => {
-    if ((e.target as HTMLElement).closest(".hud")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".hud")) return;
     const hit = view.pick(e.clientX, e.clientY);
     selected = hit?.cell ?? null;
     view.setHovered(selected);
+    if (selected && grid.canPlaceUnit(selected, "player")) {
+      pending.push({
+        type: "play_card",
+        tick: sim.tickNumber,
+        side: "player",
+        handIndex: 0,
+        pos: cellCenter(selected, grid.cfg),
+      });
+    }
     info.textContent = selected ? `${describe(selected)}\n(выбрана)` : "Наведи или нажми на клетку";
   });
 
@@ -44,12 +57,22 @@ try {
     view.setShowPlacement((e.target as HTMLInputElement).checked);
   });
 
-  const loop = () => {
-    view.render();
+  const step = 1000 / TICK_RATE;
+  let last = performance.now();
+  let elapsed = 0;
+  const loop = (now: number) => {
+    elapsed += Math.min(now - last, 250);
+    last = now;
+    while (elapsed >= step) {
+      sim.tick(pending);
+      pending.length = 0;
+      elapsed -= step;
+    }
+    view.render(sim.units, elapsed / step);
     requestAnimationFrame(loop);
   };
-  loop();
-  status.textContent = "сцена работает";
+  requestAnimationFrame(loop);
+  status.textContent = "Нажми на свою зону, чтобы поставить юнита";
 } catch (err) {
   status.textContent = "ошибка запуска";
   info.textContent = String(err);

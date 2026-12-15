@@ -2,11 +2,13 @@
  * Техническая 3D-сцена арены: клетки, башни-заглушки, подсветка зоны размещения,
  * выбор клетки мышью/касанием. Только отображение — правила берутся из src/shared/grid.ts.
  */
+import type { Unit } from "../sim/units";
 import * as THREE from "three";
 import {
   ArenaGrid,
   cellToWorld,
   rectCells,
+  simToWorld,
   worldToCell,
   type GridPos,
   type Terrain,
@@ -106,7 +108,31 @@ export class ArenaView {
     this.refreshColors();
   }
 
-  render(): void {
+  private readonly cylinder = new THREE.CylinderGeometry(0.36, 0.36, 0.9, 20);
+  private readonly materials = {
+    player: new THREE.MeshLambertMaterial({ color: 0x205aff }),
+    enemy: new THREE.MeshLambertMaterial({ color: 0xff3420 }),
+  };
+  private readonly meshes = new Map<number, THREE.Mesh>();
+
+  render(units: readonly Readonly<Unit>[], alpha: number): void {
+    for (const unit of units) {
+      let mesh = this.meshes.get(unit.id);
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.cylinder, this.materials[unit.side]);
+        this.meshes.set(unit.id, mesh);
+        this.scene.add(mesh);
+      }
+      const { previous, pos } = unit;
+      const world = simToWorld(
+        {
+          x: THREE.MathUtils.lerp(previous.x, pos.x, alpha),
+          y: THREE.MathUtils.lerp(previous.y, pos.y, alpha),
+        },
+        0.45,
+      );
+      mesh.position.set(world.x, world.y, world.z);
+    }
     this.renderer.render(this.scene, this.camera);
   }
 
