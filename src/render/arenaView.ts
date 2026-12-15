@@ -3,6 +3,7 @@
  * выбор клетки мышью/касанием. Только отображение — правила берутся из src/shared/grid.ts.
  */
 import type { BattleGrid } from "../sim/navigation";
+import type { Tower } from "../sim/combat";
 import type { Unit } from "../sim/units";
 import * as THREE from "three";
 import {
@@ -120,15 +121,59 @@ export class ArenaView {
   >();
   private readonly meshes = new Map<number, THREE.Mesh>();
 
-  render(units: readonly Readonly<Unit>[], alpha: number): void {
+  private readonly plane = new THREE.PlaneGeometry(1, 1);
+  private readonly track = new THREE.MeshBasicMaterial({
+    color: 0x101724,
+    depthTest: false,
+    depthWrite: false,
+  });
+  private readonly fill = new THREE.MeshBasicMaterial({
+    color: 0x54ef88,
+    depthTest: false,
+    depthWrite: false,
+  });
+  private readonly bars = new Map<THREE.Mesh, THREE.Mesh>();
+
+  private health(mesh: THREE.Mesh, ratio: number, height: number, width: number): void {
+    let fill = this.bars.get(mesh);
+    if (!fill) {
+      const track = new THREE.Mesh(this.plane, this.track);
+      track.quaternion.copy(this.camera.quaternion);
+      track.position.y = height;
+      track.scale.set(width, 0.24, 1);
+      track.renderOrder = 1;
+      fill = new THREE.Mesh(this.plane, this.fill);
+      fill.renderOrder = 2;
+      track.add(fill);
+      mesh.add(track);
+      this.bars.set(mesh, fill);
+    }
+    fill.scale.set(0.94 * ratio, 0.68, 1);
+    fill.position.x = (ratio - 1) * 0.47;
+  }
+
+  render(
+    units: readonly Readonly<Unit>[],
+    towers: readonly Readonly<Tower>[],
+    alpha: number,
+  ): void {
     const live = new Set(units.map((u) => u.id));
     for (const [id, mesh] of this.meshes) {
       if (live.has(id)) continue;
+      this.bars.delete(mesh);
       this.scene.remove(mesh);
       this.meshes.delete(id);
     }
-    for (const [slot, box] of this.towers) {
-      if (this.grid.standing(slot)) continue;
+    for (const tower of towers) {
+      const slot = tower.slot;
+      const box = this.towers.get(slot);
+      if (!box) continue;
+      if (tower.hp > 0) {
+        const { height, depth, width } = box.geometry.parameters;
+        this.health(box, tower.hp / tower.maxHp, height / 2 + depth / 2 + 0.45, width);
+        continue;
+      }
+      this.bars.delete(box);
       this.scene.remove(box);
       box.geometry.dispose();
       box.material.dispose();
@@ -147,6 +192,7 @@ export class ArenaView {
         this.meshes.set(unit.id, mesh);
         this.scene.add(mesh);
       }
+      this.health(mesh, unit.hp / unit.maxHp, 1.1, 1.2);
       const { previous, pos } = unit;
       const world = simToWorld(
         {

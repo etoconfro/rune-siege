@@ -1,0 +1,69 @@
+import towerStats from "../data/towers.json";
+import {
+  cellCenter,
+  rectCells,
+  type SimPos,
+  type Side,
+  type TowerSlot,
+  type ArenaConfig,
+} from "../shared/grid";
+import { distanceSquared } from "./navigation";
+
+export interface Fighter {
+  readonly id: number;
+  readonly side: Side;
+  readonly maxHp: number;
+  readonly damage: number;
+  readonly attackRadius: number;
+  readonly cooldownTicks: number;
+  hp: number;
+  readyAt: number;
+  pos: SimPos;
+}
+
+export interface Tower extends Fighter {
+  readonly slot: TowerSlot;
+  readonly cells: readonly SimPos[];
+  enabled: boolean;
+}
+
+export function createTower(slot: TowerSlot, id: number, cfg: ArenaConfig): Tower {
+  const stats = towerStats[slot.kind];
+  const cells = rectCells(slot.area).map((c) => cellCenter(c, cfg));
+  const first = cells[0]!,
+    last = cells[cells.length - 1]!;
+  return {
+    id,
+    slot,
+    side: slot.side,
+    ...stats,
+    maxHp: stats.hp,
+    readyAt: 0,
+    enabled: slot.kind === "side",
+    cells,
+    pos: { x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 },
+  };
+}
+
+export function nearestEnemy<T extends Fighter>(
+  fighter: Fighter,
+  units: readonly T[],
+  radius: number,
+): T | undefined {
+  let best: T | undefined;
+  let limit = radius * radius;
+  for (const unit of units) {
+    if (unit.hp <= 0 || unit.side === fighter.side) continue;
+    const d = distanceSquared(fighter.pos, unit.pos);
+    if (d > limit || (d === limit && best && unit.id > best.id)) continue;
+    best = unit;
+    limit = d;
+  }
+  return best;
+}
+
+export function attack(attacker: Fighter, target: Fighter, tick: number): void {
+  if (tick < attacker.readyAt) return;
+  target.hp = Math.max(0, target.hp - attacker.damage);
+  attacker.readyAt = tick + attacker.cooldownTicks;
+}

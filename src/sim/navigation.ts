@@ -101,5 +101,7 @@ export function route(grid: BattleGrid, pos: SimPos, side: Side): Route {
     .filter((c) => grid.isWalkable(c))
     .sort((a, b) => distance(a) - distance(b))[0]!;
   cells.push(...path(grid, from, stop, side));
+  // После погони юнит может стоять у края конечной клетки.
+  if (!cells.length) cells.push(stop);
   return { target: nearest.target, points: cells.map((c) => cellCenter(c, cfg)), next: 0 };
 }

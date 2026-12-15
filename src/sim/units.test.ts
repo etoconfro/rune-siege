@@ -73,6 +73,8 @@ it("выбирает ближайшую башню даже без боково�
   });
   const sim = new Simulation(arena);
   sim.tick([spawn({ col: 4, row: 14 })]);
-  for (let i = 0; i < 10 * TICK_RATE; i++) sim.tick();
+  const king = sim.towers.find((t) => t.side === "enemy" && t.slot.kind === "king")!;
+  for (let i = 0; i < 10 * TICK_RATE && king.hp === king.maxHp; i++) sim.tick();
+  expect(king.hp).toBeLessThan(king.maxHp);
   expect(sim.units[0]!.pos).toEqual(cellCenter({ col: 7, row: 26 }));
 });
