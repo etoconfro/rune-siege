@@ -1,0 +1,168 @@
+/**
+ * Техническая 3D-сцена арены: клетки, башни-заглушки, подсветка зоны размещения,
+ * выбор клетки мышью/касанием. Только отображение — правила берутся из src/shared/grid.ts.
+ */
+import * as THREE from "three";
+import {
+  ArenaGrid,
+  cellToWorld,
+  rectCells,
+  worldToCell,
+  type GridPos,
+  type Terrain,
+} from "../shared/grid";
+
+const TERRAIN_COLORS: Record<Terrain, number> = {
+  ground: 0x7cb35a,
+  river: 0x3d8fd6,
+  bridge: 0xa97c50,
+  blocked: 0x333333,
+  tower: 0x8f8a80,
+};
+const PLACEMENT_TINT = new THREE.Color(0xb6f06b);
+const HOVER_COLOR = new THREE.Color(0xffe066);
+
+/** Наклон камеры от горизонта в градусах. Камера не вращается. */
+const CAMERA_PITCH_DEG = 55;
+const VIEW_MARGIN = 1.5;
+
+export interface CellPick {
+  cell: GridPos;
+  world: THREE.Vector3;
+}
+
+export class ArenaView {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera = new THREE.OrthographicCamera();
+  private readonly tiles: THREE.InstancedMesh;
+  private readonly baseColors: THREE.Color[] = [];
+  private readonly placementSet: Set<number>;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private showPlacement = true;
+  private hovered: number | null = null;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly grid: ArenaGrid,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.scene.background = new THREE.Color(0x1b1f2a);
+
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+    sun.position.set(6, 20, 10);
+    this.scene.add(sun);
+
+    const { width, height } = grid.cfg;
+    const geometry = new THREE.BoxGeometry(0.94, 0.1, 0.94);
+    const material = new THREE.MeshLambertMaterial();
+    this.tiles = new THREE.InstancedMesh(geometry, material, width * height);
+    const m = new THREE.Matrix4();
+    for (let row = 0; row < height; row++) {
+      for (let col = 0; col < width; col++) {
+        const i = this.index({ col, row });
+        const w = cellToWorld({ col, row }, grid.cfg);
+        const terrain = grid.terrainAt({ col, row });
+        const y = terrain === "river" ? -0.15 : 0;
+        m.makeTranslation(w.x, y - 0.05, w.z);
+        this.tiles.setMatrixAt(i, m);
+        this.baseColors[i] = new THREE.Color(TERRAIN_COLORS[terrain]);
+      }
+    }
+    this.scene.add(this.tiles);
+
+    this.placementSet = new Set(grid.placementCells("player").map((c) => this.index(c)));
+    this.addTowerPlaceholders();
+    this.refreshColors();
+
+    this.resize();
+    window.addEventListener("resize", () => this.resize());
+  }
+
+  setShowPlacement(show: boolean): void {
+    this.showPlacement = show;
+    this.refreshColors();
+  }
+
+  /** Экранные координаты (px внутри canvas) → клетка. null, если мимо арены. */
+  pick(clientX: number, clientY: number): CellPick | null {
+    const rect = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, hit)) return null;
+    const cell = worldToCell({ x: hit.x, y: hit.y, z: hit.z }, this.grid.cfg);
+    return cell ? { cell, world: hit } : null;
+  }
+
+  setHovered(cell: GridPos | null): void {
+    this.hovered = cell ? this.index(cell) : null;
+    this.refreshColors();
+  }
+
+  render(): void {
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private index(cell: GridPos): number {
+    return cell.row * this.grid.cfg.width + cell.col;
+  }
+
+  private refreshColors(): void {
+    const c = new THREE.Color();
+    for (let i = 0; i < this.baseColors.length; i++) {
+      c.copy(this.baseColors[i] ?? HOVER_COLOR);
+      if (this.showPlacement && this.placementSet.has(i)) c.lerp(PLACEMENT_TINT, 0.45);
+      if (i === this.hovered) c.copy(HOVER_COLOR);
+      this.tiles.setColorAt(i, c);
+    }
+    if (this.tiles.instanceColor) this.tiles.instanceColor.needsUpdate = true;
+  }
+
+  private addTowerPlaceholders(): void {
+    for (const tower of this.grid.towers) {
+      const cells = rectCells(tower.area);
+      const first = cellToWorld(cells[0]!, this.grid.cfg);
+      const last = cellToWorld(cells[cells.length - 1]!, this.grid.cfg);
+      const h = tower.kind === "king" ? 2.2 : 1.6;
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(tower.area.width - 0.3, h, tower.area.height - 0.3),
+        new THREE.MeshLambertMaterial({ color: tower.side === "player" ? 0x4a78d9 : 0xd9534a }),
+      );
+      box.position.set((first.x + last.x) / 2, h / 2, (first.z + last.z) / 2);
+      this.scene.add(box);
+    }
+  }
+
+  private resize(): void {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    this.renderer.setSize(w, h, false);
+
+    const { width, height } = this.grid.cfg;
+    const pitch = THREE.MathUtils.degToRad(CAMERA_PITCH_DEG);
+    // Высота арены на экране с учётом наклона (глубина × sin + башни × cos).
+    const visibleDepth = height * Math.sin(pitch) + 2.5 * Math.cos(pitch) + VIEW_MARGIN * 2;
+    const visibleWidth = width + VIEW_MARGIN * 2;
+    const aspect = w / h;
+    const viewH = Math.max(visibleDepth, visibleWidth / aspect);
+    const viewW = viewH * aspect;
+
+    this.camera.left = -viewW / 2;
+    this.camera.right = viewW / 2;
+    this.camera.top = viewH / 2;
+    this.camera.bottom = -viewH / 2;
+    this.camera.near = 0.1;
+    this.camera.far = 200;
+    const dist = 60;
+    this.camera.position.set(0, dist * Math.sin(pitch), dist * Math.cos(pitch));
+    this.camera.lookAt(0, 0, 0);
+    this.camera.updateProjectionMatrix();
+  }
+}
