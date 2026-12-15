@@ -27,12 +27,12 @@ interface UnitModel {
 const units: Record<string, UnitModel> = {
   "stone-golem": {
     file: "stone-golem",
-    height: 3.25,
-    idle: "Idle",
-    walk: "Walk",
+    height: 3.55,
+    idle: "CharacterArmature|Idle",
+    walk: "CharacterArmature|Walk",
     walkSpeed: 0.75,
-    death: "Death",
-    attack: "Earthquake",
+    death: "CharacterArmature|Death",
+    attack: "CharacterArmature|Punch",
   },
   "rune-guard": {
     file: "knight",
@@ -206,14 +206,6 @@ interface Character {
 function character(gltf: GLTF, spec: UnitModel): Character {
   const root = prepare(gltf);
 
-  const golem = spec.file === "stone-golem";
-  // В исходнике Stan смотрит вдоль +X. У остальных бойцов вперёд направлена +Z.
-  if (golem) {
-    root.rotation.y = -Math.PI / 2;
-    root.traverse((node) => {
-      if (node instanceof THREE.Mesh) node.material.color.setRGB(1.45, 1.65, 2);
-    });
-  }
   const find = (name: string) => {
     const clip = THREE.AnimationClip.findByName(gltf.animations, name);
     if (!clip) throw new Error(name);

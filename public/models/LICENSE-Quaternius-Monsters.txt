@@ -1,6 +1,14 @@
-Stan - The Golem by Shyr
-https://shyr.itch.io/stan-the-golem
+Ultimate Monsters by Quaternius
+https://quaternius.com/packs/ultimatemonsters.html
+Yeti (source of the adapted rig and animations)
+https://poly.pizza/m/ceRHrn8HHE
+
+Creative Commons Zero v1.0 Universal (CC0 1.0)
 https://creativecommons.org/publicdomain/zero/1.0/
+Full legal text: https://creativecommons.org/publicdomain/zero/1.0/legalcode
+
+stone-golem.glb uses a new rock mesh with vertex colors and four adapted
+motions. No original Yeti mesh or external textures are included.
 
 Creative Commons Legal Code
 
