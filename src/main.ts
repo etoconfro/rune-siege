@@ -24,6 +24,12 @@ try {
   info.textContent = "Загрузка…";
   const models = new Models();
   await models.load();
+  const loading = document.getElementById("loading")!;
+  loading.classList.add("done");
+  setTimeout(() => loading.remove(), 600);
+  // Картинки итога загружаем заранее, чтобы в конце матча они появились сразу.
+  for (const name of ["victory", "defeat"])
+    new Image().src = `${import.meta.env.BASE_URL}ui/${name}.webp`;
   info.textContent = "Перетащите карту на поле";
   const seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
   document.getElementById("seed")!.textContent = `Seed ${seed}`;
@@ -97,6 +103,8 @@ try {
         draw: "Ничья",
       }[match.result];
       dialog.dataset.result = match.result;
+      const art = document.getElementById("result-art") as HTMLImageElement;
+      art.src = `${import.meta.env.BASE_URL}ui/${match.result === "enemy" ? "defeat" : "victory"}.webp`;
       document.getElementById("final-score")!.textContent =
         `Вы ${match.crowns.player} : ${match.crowns.enemy} Бот`;
       dialog.showModal();
@@ -242,6 +250,7 @@ try {
   };
   requestAnimationFrame(loop);
 } catch (err) {
+  document.getElementById("loading")?.remove();
   time.textContent = "Ошибка запуска";
   info.textContent = String(err);
   console.error(err);

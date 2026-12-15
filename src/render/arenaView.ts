@@ -227,9 +227,8 @@ export class ArenaView {
     this.refreshColors();
 
     this.resize();
-    // Холст меняет размер не только вместе с окном: например, когда в руке появляются карты.
-    new ResizeObserver(() => this.resize()).observe(canvas);
-    window.addEventListener("resize", () => this.resize());
+    // Размер холста сверяется в каждом кадре (см. render): он меняется не только вместе
+    // с окном — при появлении карт в руке, повороте телефона, скрытии адресной строки.
   }
 
   private placement() {
@@ -503,6 +502,12 @@ export class ArenaView {
     spells: readonly Spell[],
     alpha: number,
   ): void {
+    if (
+      this.canvas.clientWidth !== this.size.w ||
+      this.canvas.clientHeight !== this.size.h ||
+      window.devicePixelRatio !== this.size.dpr
+    )
+      this.resize();
     this.effects(spells);
     const now = performance.now();
     this.terrain.update(now / 1000);
@@ -950,9 +955,14 @@ export class ArenaView {
     }
   }
 
+  private readonly size = { w: 0, h: 0, dpr: 0 };
   private resize(): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
+    Object.assign(this.size, { w, h, dpr: window.devicePixelRatio });
+    // Чёткая картинка на телефонах: до 3 пикселей на точку, но не больше ~4 млн пикселей.
+    const budget = Math.sqrt(4_000_000 / Math.max(1, w * h));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 3, Math.max(1, budget)));
     this.renderer.setSize(w, h, false);
 
     const { width, height } = this.grid.cfg;
