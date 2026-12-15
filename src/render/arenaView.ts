@@ -15,6 +15,7 @@ import type { Card } from "../sim/cards";
 import type { Building, Spell } from "../sim/structures";
 import type { Unit } from "../sim/units";
 import * as THREE from "three";
+import { toonify } from "./toon";
 import {
   type TowerSlot,
   buildingFootprint,
@@ -121,6 +122,8 @@ function ownMaterials(root: THREE.Object3D): Flashy[] {
     };
     node.material = Array.isArray(node.material) ? node.material.map(copy) : copy(node.material);
   });
+  // Мультяшный вид: ободок на собственных копиях материалов и тёмная обводка.
+  toonify(root);
   return list;
 }
 
@@ -560,7 +563,7 @@ export class ArenaView {
     for (const b of buildings) {
       let mesh = this.obelisks.get(b.id);
       if (!mesh) {
-        mesh = this.obelisk(b.side);
+        mesh = toonify(this.obelisk(b.side));
         const w = simToWorld(b.pos);
         mesh.position.set(w.x, 0, w.z);
         this.obelisks.set(b.id, mesh);
