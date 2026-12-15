@@ -6,6 +6,7 @@ import {
   simToCell,
   type GridPos,
   type Side,
+  type Lane,
   type SimPos,
   type TowerSlot,
   type Terrain,
@@ -15,7 +16,26 @@ import {
 export class BattleGrid extends ArenaGrid {
   private readonly cleared = new Set<number>();
 
+  private readonly opened: Record<Side, Set<Lane>> = { player: new Set(), enemy: new Set() };
+
+  override canPlaceUnit(
+    cell: GridPos,
+    side: Side,
+    openedLanes: ReadonlySet<Lane> = this.opened[side],
+  ): boolean {
+    return super.canPlaceUnit(cell, side, openedLanes);
+  }
+
+  override placementCells(
+    side: Side,
+    openedLanes: ReadonlySet<Lane> = this.opened[side],
+  ): GridPos[] {
+    return super.placementCells(side, openedLanes);
+  }
+
   destroy(slot: TowerSlot): void {
+    if (slot.kind === "side" && slot.lane)
+      this.opened[slot.side === "enemy" ? "player" : "enemy"].add(slot.lane);
     for (const cell of rectCells(slot.area)) this.cleared.add(cell.row * this.cfg.width + cell.col);
   }
 

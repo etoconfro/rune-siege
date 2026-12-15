@@ -1,0 +1,66 @@
+[
+  {
+    "id": "rune-guard",
+    "name": "Рунный страж",
+    "cost": 3,
+    "type": "unit",
+    "target": "any",
+    "count": 1,
+    "unit": {
+      "hp": 170,
+      "speed": 3,
+      "damage": 24,
+      "attackRadius": 1,
+      "aggroRadius": 4,
+      "cooldownTicks": 16
+    }
+  },
+  {
+    "id": "crossbowman",
+    "name": "Арбалетчик",
+    "cost": 3,
+    "type": "unit",
+    "target": "any",
+    "count": 1,
+    "unit": {
+      "hp": 65,
+      "speed": 2.5,
+      "damage": 28,
+      "attackRadius": 5,
+      "aggroRadius": 6,
+      "cooldownTicks": 22
+    }
+  },
+  {
+    "id": "stone-golem",
+    "name": "Каменный голем",
+    "cost": 5,
+    "type": "unit",
+    "target": "buildings",
+    "count": 1,
+    "unit": {
+      "hp": 520,
+      "speed": 1.4,
+      "damage": 55,
+      "attackRadius": 1,
+      "aggroRadius": 0,
+      "cooldownTicks": 32
+    }
+  },
+  {
+    "id": "rat-pack",
+    "name": "Крысиная свора",
+    "cost": 2,
+    "type": "unit",
+    "target": "any",
+    "count": 4,
+    "unit": {
+      "hp": 32,
+      "speed": 4.5,
+      "damage": 9,
+      "attackRadius": 1,
+      "aggroRadius": 3,
+      "cooldownTicks": 12
+    }
+  }
+]

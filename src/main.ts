@@ -1,63 +1,54 @@
 import { Simulation } from "./sim/units";
 import { TICK_RATE, type GameCommand } from "./sim/core";
 import { ArenaView } from "./render/arenaView";
-import { ArenaGrid, cellCenter, type GridPos } from "./shared/grid";
+import { ArenaGrid, cellCenter } from "./shared/grid";
+import { mountHand } from "./hand";
 
 declare const __APP_VERSION__: string;
 
-const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-
-const status = $<HTMLSpanElement>("status");
-const info = $<HTMLDivElement>("cell-info");
-$<HTMLSpanElement>("version").textContent = `v${__APP_VERSION__}`;
+const status = document.getElementById("status")!;
+const info = document.getElementById("cell-info")!;
+document.getElementById("version")!.textContent = `v${__APP_VERSION__}`;
 
 try {
-  const sim = new Simulation(new ArenaGrid());
+  // Фиксированный seed демонстрирует все четыре роли сразу.
+  const sim = new Simulation(new ArenaGrid(), 4);
   const grid = sim.grid;
   const pending: GameCommand[] = [];
-  const canvas = $<HTMLCanvasElement>("scene");
+  const canvas = document.querySelector("canvas")!;
   const view = new ArenaView(canvas, grid);
-
-  const describe = (cell: GridPos): string => {
-    const c = cellCenter(cell, grid.cfg);
-    return [
-      `клетка   col ${cell.col}, row ${cell.row}`,
-      `центр    x ${c.x}, y ${c.y}`,
-      `тип      ${grid.terrainAt(cell)}`,
-      `проход   ${grid.isWalkable(cell) ? "да" : "нет"}`,
-      `игрок    ${grid.canPlaceUnit(cell, "player") ? "можно ставить" : "нельзя ставить"}`,
-    ].join("\n");
-  };
-
-  let selected: GridPos | null = null;
+  const toggle = document.querySelector("input")!;
+  toggle.onchange = () => view.setShowPlacement(toggle.checked);
+  const updateHand = mountHand(
+    sim.players.player,
+    (on) => view.setShowPlacement(on || toggle.checked),
+    (handIndex, x, y) => {
+      const hit = view.pick(x, y);
+      if (hit)
+        pending.push({
+          type: "play_card",
+          tick: sim.tickNumber,
+          side: "player",
+          handIndex,
+          pos: cellCenter(hit.cell, grid.cfg),
+        });
+    },
+  );
+  updateHand();
 
   window.addEventListener("pointermove", (e) => {
-    const hit = view.pick(e.clientX, e.clientY);
-    view.setHovered(hit?.cell ?? selected);
-    if (!selected) info.textContent = hit ? describe(hit.cell) : "Наведи или нажми на клетку";
+    const cell = view.pick(e.clientX, e.clientY)?.cell;
+    view.setHovered(cell ?? null);
+    info.textContent = cell
+      ? `Клетка ${cell.col}, ${cell.row} · ${grid.terrainAt(cell)} · ${grid.canPlaceUnit(cell, "player") ? "можно ставить" : "нельзя ставить"}`
+      : "Перетащите карту на поле";
   });
 
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   canvas.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 && e.button !== 2) return;
-    const side = e.button === 0 ? "player" : "enemy";
+    if (e.button !== 2) return;
     const hit = view.pick(e.clientX, e.clientY);
-    selected = hit?.cell ?? null;
-    view.setHovered(selected);
-    if (selected && grid.canPlaceUnit(selected, side)) {
-      pending.push({
-        type: "play_card",
-        tick: sim.tickNumber,
-        side,
-        handIndex: 0,
-        pos: cellCenter(selected, grid.cfg),
-      });
-    }
-    info.textContent = selected ? `${describe(selected)}\n(выбрана)` : "Наведи или нажми на клетку";
-  });
-
-  $<HTMLInputElement>("show-placement").addEventListener("change", (e) => {
-    view.setShowPlacement((e.target as HTMLInputElement).checked);
+    if (hit) sim.spawnDebugGuard(cellCenter(hit.cell, grid.cfg));
   });
 
   const step = 1000 / TICK_RATE;
@@ -66,18 +57,21 @@ try {
   const loop = (now: number) => {
     elapsed += Math.min(now - last, 250);
     last = now;
-    while (elapsed >= step) {
-      sim.tick(pending);
-      pending.length = 0;
-      elapsed -= step;
+    if (elapsed >= step) {
+      while (elapsed >= step) {
+        sim.tick(pending);
+        pending.length = 0;
+        elapsed -= step;
+      }
+      updateHand();
     }
     view.render(sim.units, sim.towers, elapsed / step);
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
-  status.textContent = "ЛКМ — свой юнит снизу, ПКМ — враг сверху";
+  status.textContent = "ПКМ на стороне врага — вызвать стража";
 } catch (err) {
-  status.textContent = "ошибка запуска";
+  status.textContent = "Ошибка запуска";
   info.textContent = String(err);
   console.error(err);
 }
