@@ -1,6 +1,7 @@
 /**
- * Звук и музыка RUNE SIEGE. Всё синтезируется в браузере через Web Audio API: своих
- * звуковых файлов и чужих записей нет, поэтому нет и вопросов с лицензиями.
+ * Звук и музыка RUNE SIEGE. Основные звуки боя — короткие записи CC0 из public/sounds
+ * (источники — в public/sounds/CREDITS.md). Остальное, а также запасной вариант, пока
+ * записи не загрузились, синтезируется в браузере через Web Audio API.
  * Звук включается после первого касания или клика — так требуют браузеры.
  */
 
@@ -162,6 +163,61 @@ export class GameAudio {
     const data = this.noise.getChannelData(0);
     for (let i = 0; i < n; i++) data[i] = Math.random() * 2 - 1;
     this.startMusic();
+    this.loadSamples(ctx);
+  }
+
+  // ---------- Записанные звуки (CC0, public/sounds) ----------
+
+  private readonly samples = new Map<string, AudioBuffer>();
+  private static readonly SAMPLE_FILES = [
+    "sword-1",
+    "sword-2",
+    "hit-1",
+    "hit-2",
+    "hit-3",
+    "golem-hit-1",
+    "golem-hit-2",
+    "bite",
+    "death",
+    "spawn-guard",
+    "spawn-crossbow",
+    "crank",
+    "spawn-golem",
+    "golem-roar",
+    "wings",
+    "gust",
+    "spawn-obelisk",
+    "explosion",
+    "tower-fall",
+    "building-fall",
+  ];
+
+  /** Записи грузятся в фоне. Пока файла нет, играет синтезированный звук. */
+  private loadSamples(ctx: AudioContext) {
+    if (typeof fetch !== "function") return;
+    const base = (import.meta.env?.BASE_URL as string | undefined) ?? "/";
+    for (const name of GameAudio.SAMPLE_FILES)
+      fetch(`${base}sounds/${name}.mp3`)
+        .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.statusText))))
+        .then((data) => ctx.decodeAudioData(data))
+        .then((buffer) => this.samples.set(name, buffer))
+        .catch(() => undefined);
+  }
+
+  /** Играет запись (случайную из списка) с лёгким разбросом высоты. false — записи ещё нет. */
+  private sample(names: string | readonly string[], vol: number, t: number, delay = 0) {
+    const list = typeof names === "string" ? [names] : names;
+    const name = list[Math.floor(Math.random() * list.length)]!;
+    const buffer = this.samples.get(name);
+    if (!buffer || !this.ctx || !this.sfx) return false;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buffer;
+    src.playbackRate.value = rand(0.93, 1.07);
+    const g = this.ctx.createGain();
+    g.gain.value = vol;
+    src.connect(g).connect(this.sfx);
+    src.start(t + delay);
+    return true;
   }
 
   /** Пауза, когда вкладка скрыта. */
@@ -362,6 +418,7 @@ export class GameAudio {
         break;
       // Свой звук появления у каждого бойца: его узнаёшь, не глядя на поле.
       case "spawn-guard": {
+        if (this.sample("spawn-guard", 0.9, t)) break;
         // Лязг доспеха и короткий призыв рожка (квинта вверх).
         const soft = this.soft!;
         this.hiss(0.09, 0.1, t, "bandpass", 1300, 900, 3, soft);
@@ -391,12 +448,14 @@ export class GameAudio {
         break;
       }
       case "spawn-crossbow":
+        if (this.sample("spawn-crossbow", 0.8, t) && this.sample("crank", 0.4, t, 0.12)) break;
         // Два щелчка ворота и натянутая тетива.
         for (const d of [0, 0.09])
           this.hiss(0.025, 0.12, t + d, "bandpass", 1600, 1400, 4, this.soft!);
         this.pluck(45, 0.25, t + 0.2, this.soft!, 0.4);
         break;
       case "spawn-golem":
+        if (this.sample("spawn-golem", 0.6, t) && this.sample("golem-roar", 0.32, t, 0.12)) break;
         // Камни скрежещут, земля гудит, тяжёлый удар.
         this.hiss(0.6, 0.22, t, "lowpass", 300, 120, 1, this.sfx, 0.15);
         this.hiss(0.35, 0.08, t + 0.05, "bandpass", 500, 260, 3, this.soft!, 0.05);
@@ -420,6 +479,7 @@ export class GameAudio {
         this.hiss(0.35, 0.05, t, "bandpass", 1800, 1200, 2, this.soft!, 0.05);
         break;
       case "spawn-griffin":
+        if (this.sample("wings", 0.5, t)) break;
         // Два мощных взмаха и короткий клёкот.
         for (const d of [0, 0.2])
           this.hiss(0.16, 0.16, t + d, "bandpass", 250, 700, 1, this.soft!, 0.05);
@@ -427,11 +487,13 @@ export class GameAudio {
         this.tone("sine", 1150, 900, 0.1, 0.035, t + 0.46, this.soft!);
         break;
       case "spawn-obelisk":
+        if (this.sample("spawn-obelisk", 0.42, t)) break;
         // Каменный гул и перезвон рун снизу вверх.
         this.tone("sine", 98, 98, 0.9, 0.12, t, this.sfx, 0.2);
         [74, 79, 83, 86].forEach((m, i) => this.bell(midiHz(m), 0.035, t + 0.1 + i * 0.08));
         break;
       case "sword": {
+        if (this.sample(["sword-1", "sword-2"], 0.32, t)) break;
         // Свист замаха и глухой удар; металл — едва слышно.
         const soft = this.soft!;
         this.hiss(0.14, 0.14, t, "bandpass", 500 * v, 1500 * v, 1.2, soft, 0.05);
@@ -440,6 +502,7 @@ export class GameAudio {
         break;
       }
       case "bite":
+        if (this.sample("bite", 0.3, t)) break;
         this.hiss(0.06, 0.08, t, "bandpass", 900 * v, 650, 2, this.soft!);
         this.tone("sine", 420 * v, 300, 0.05, 0.04, t, this.soft!);
         break;
@@ -456,20 +519,24 @@ export class GameAudio {
         this.tone("sine", 630 * v, 1300, 0.22, 0.025, t, this.soft!, 0.03);
         break;
       case "golem":
+        if (this.sample(["golem-hit-1", "golem-hit-2"], 0.5, t)) break;
         this.tone("sine", 82 * v, 32, 0.5, 0.5, t);
         this.hiss(0.6, 0.32, t, "lowpass", 450, 110);
         this.hiss(0.08, 0.14, t, "bandpass", 900, 600, 2);
         break;
       case "griffin":
+        if (this.sample("gust", 0.22, t)) break;
         // Взмах крыльев и порыв ветра вместо резкого крика.
         this.hiss(0.18, 0.12, t, "bandpass", 350 * v, 900 * v, 1, this.soft!, 0.04);
         this.tone("sine", 520 * v, 380, 0.14, 0.035, t + 0.03, this.soft!);
         break;
       case "impact":
+        if (this.sample(["hit-1", "hit-2", "hit-3"], 0.28, t)) break;
         this.hiss(0.05, 0.06, t, "bandpass", 700 * v, 450, 1.5, this.soft!);
         this.tone("sine", 240, 110, 0.06, 0.06, t, this.soft!);
         break;
       case "death":
+        if (this.sample("death", 0.4, t)) break;
         this.hiss(0.25, 0.08, t, "lowpass", 1200, 300);
         this.tone("sine", 300 * v, 150, 0.15, 0.04, t);
         break;
@@ -480,11 +547,13 @@ export class GameAudio {
         break;
       }
       case "explosion":
+        if (this.sample("explosion", 0.7, t)) break;
         this.tone("sine", 72, 28, 0.9, 0.6, t);
         this.hiss(1, 0.55, t, "lowpass", 3200, 150);
         for (let i = 0; i < 7; i++) this.hiss(0.04, 0.09, t + rand(0.05, 0.6), "highpass", 2200);
         break;
       case "tower":
+        if (this.sample("tower-fall", 0.8, t)) break;
         this.tone("sine", 60, 24, 1.3, 0.6, t);
         this.hiss(0.4, 0.5, t, "lowpass", 2800, 300);
         this.hiss(2, 0.45, t + 0.05, "lowpass", 520, 80, 1, this.sfx, 0.08);
@@ -492,6 +561,7 @@ export class GameAudio {
           this.hiss(0.06, 0.1, t + rand(0.15, 1.5), "bandpass", rand(600, 1600), 400, 2);
         break;
       case "building":
+        if (this.sample("building-fall", 0.5, t)) break;
         this.hiss(0.6, 0.25, t, "lowpass", 900, 120);
         for (let i = 0; i < 6; i++)
           this.hiss(0.05, 0.08, t + rand(0.05, 0.6), "bandpass", rand(700, 1500), 400, 2);
