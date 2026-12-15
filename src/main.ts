@@ -123,6 +123,7 @@ try {
   const pending: GameCommand[] = [];
   const canvas = document.querySelector("canvas")!;
   const view = new ArenaView(canvas, grid, models);
+  if (import.meta.env.DEV) Object.assign(window, { __view: view });
   const attackSounds: Record<string, SoundName> = {
     "rune-guard": "sword",
     "rat-pack": "bite",

@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { glowTexture, puffTexture } from "./fxTextures";
 
 /**
  * Эффекты боя. Только показ: всё, что здесь происходит, уже случилось в симуляции.
@@ -27,6 +28,8 @@ class Particles {
   private alive = 0;
   private readonly dummy = new THREE.Object3D();
   private readonly tint = new THREE.Color();
+  private readonly velocity = new THREE.Vector3();
+  private readonly inverse = new THREE.Quaternion();
 
   constructor(
     scene: THREE.Scene,
@@ -34,6 +37,8 @@ class Particles {
     material: THREE.Material,
     capacity: number,
     private readonly glow: boolean,
+    /** Плоские спрайты лицом к камере: светящиеся вытягиваются по скорости. */
+    private readonly camera?: THREE.Camera,
   ) {
     this.capacity = capacity;
     this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
@@ -113,8 +118,23 @@ class Particles {
       const scale = this.size[i]! * (1 + this.grow[i]! * t) * (this.glow ? 1 : 1 - t * t);
       const d = this.dummy;
       d.position.set(this.pos[k]!, this.pos[k + 1]!, this.pos[k + 2]!);
-      d.rotation.set(this.spin[i]! * t, this.spin[i]! * t * 0.7, 0);
-      d.scale.setScalar(Math.max(0.001, scale));
+      if (this.camera) {
+        d.quaternion.copy(this.camera.quaternion);
+        if (this.glow) {
+          // Искра летит штрихом: вытянута вдоль своей скорости на экране.
+          const v = this.velocity.set(this.vel[k]!, this.vel[k + 1]!, this.vel[k + 2]!);
+          v.applyQuaternion(this.inverse.copy(this.camera.quaternion).invert());
+          const speed = Math.hypot(v.x, v.y);
+          d.rotateZ(Math.atan2(v.y, v.x));
+          d.scale.set(Math.max(0.001, scale * (1 + speed * 0.12)), Math.max(0.001, scale), 1);
+        } else {
+          d.rotateZ(this.spin[i]! * (0.3 + t * 0.4));
+          d.scale.setScalar(Math.max(0.001, scale));
+        }
+      } else {
+        d.rotation.set(this.spin[i]! * t, this.spin[i]! * t * 0.7, 0);
+        d.scale.setScalar(Math.max(0.001, scale));
+      }
       d.updateMatrix();
       m.setMatrixAt(n, d.matrix);
       this.tint.copy(this.colors[i]!);
@@ -328,24 +348,33 @@ export class Effects {
     private readonly camera: THREE.Camera,
     private readonly canvas?: HTMLCanvasElement,
   ) {
-    const blob = new THREE.IcosahedronGeometry(0.5, 0);
+    // Свечение — спрайт со «звёздочкой» вдвое шире прежнего шарика: яркое ядро того же размера.
     this.glow = new Particles(
       scene,
-      blob,
+      new THREE.PlaneGeometry(2, 2),
       new THREE.MeshBasicMaterial({
+        map: glowTexture(),
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       }),
       600,
       true,
+      camera,
     );
+    // Дым и пыль — нарисованные облачка с чёткой кромкой.
     this.smokePool = new Particles(
       scene,
-      new THREE.IcosahedronGeometry(0.5, 1),
-      new THREE.MeshLambertMaterial({ flatShading: true }),
+      new THREE.PlaneGeometry(1.5, 1.5),
+      // Без освещения цвета темнее, чем у прежних освещённых шариков: подсвечиваем.
+      new THREE.MeshBasicMaterial({
+        map: puffTexture(),
+        alphaTest: 0.5,
+        color: new THREE.Color(1.45, 1.45, 1.45),
+      }),
       500,
       false,
+      camera,
     );
     this.debrisPool = new Particles(
       scene,
@@ -616,7 +645,7 @@ export class Effects {
         top.z + rand(-0.35, 0.35) * width,
       );
       const v = this.tmp2.set(rand(0.3, 0.6), rand(0.8, 1.3), rand(-0.15, 0.15));
-      const grey = heat > 0.5 ? 0x7a7570 : 0xb0aba5;
+      const grey = heat > 0.5 ? 0x9a948e : 0xc4bfb8;
       this.smokePool.spawn(p, v, grey, rand(1.6, 2.4), rand(0.14, 0.24), { drag: 0.3, grow: 4 });
     }
     if (ratio > 0.3) return;
@@ -687,7 +716,7 @@ export class Effects {
       const v = new THREE.Vector3(rand(-1, 1), rand(0.4, 1), rand(-1, 1))
         .normalize()
         .multiplyScalar(rand(0.5, 1) * radius * 1.6);
-      this.smokePool.spawn(center, v, i % 2 ? 0x4b4440 : 0x6d6560, rand(0.8, 1.3), rand(0.5, 0.8), {
+      this.smokePool.spawn(center, v, i % 2 ? 0x8a817a : 0xa69d94, rand(0.8, 1.3), rand(0.5, 0.8), {
         drag: 2.2,
         grow: 1.4,
       });
