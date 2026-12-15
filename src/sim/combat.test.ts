@@ -85,7 +85,7 @@ it("сворачивает с маршрута на границе агро, и�
   function run(aggroRadius: number) {
     const sim = battle(grid, { player: { ...stats, aggroRadius }, enemy: stationary });
     sim.tick([spawn("player", 3), spawn("enemy", 5)]);
-    for (let i = 1; i < 25; i++) sim.tick();
+    for (let i = 1; i < 75; i++) sim.tick();
     return sim.units[0]!.pos;
   }
   const exit = cellCenter({ col: 3, row: 17 });
@@ -99,7 +99,7 @@ it("башня стреляет только в пределах радиуса 
   const tower = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
   sim.tick([spawn("player", 4), spawn("player", 3)]);
   const [far, near] = sim.units;
-  while (distanceSquared(near!.pos, tower.pos) > tower.attackRadius ** 2 && sim.tickNumber < 100) {
+  while (distanceSquared(near!.pos, tower.pos) > tower.attackRadius ** 2 && sim.tickNumber < 300) {
     sim.tick();
     expect(near!.hp).toBe(stats.hp);
   }

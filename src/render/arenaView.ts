@@ -382,7 +382,7 @@ export class ArenaView {
         if (target) root.rotation.y = facing(pos, target, root.rotation.y);
         pawn.readyAt = unit.readyAt;
       } else if (moving) root.rotation.y = facing(previous, pos, root.rotation.y);
-      actor?.update(delta, moving, unit.readyAt);
+      actor?.update(delta, moving, unit.readyAt, unit.speed);
       const air = unit.movement === "air";
       const rat = unit.card.count > 1;
       const golem = unit.card.id === "stone-golem";

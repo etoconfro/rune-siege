@@ -146,7 +146,8 @@ it("вместо недоступного арбалетчика посылае�
       pos: cellCenter({ col: 3, row: 14 }),
     },
   ]);
-  for (let i = 0; i < 56; i++) sim.tick();
+  // Голем успевает подойти к мосту, а 1,5 с на ответ бота не захватывают прибавку маны (каждые 56 тиков).
+  for (let i = 0; i < 113; i++) sim.tick();
   sim.players.enemy.mana = 2;
   const command = next(sim, bot);
   expect(sim.players.enemy.hand[command.handIndex]!.id).toBe("rat-pack");

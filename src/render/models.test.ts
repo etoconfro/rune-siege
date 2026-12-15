@@ -52,6 +52,7 @@ function model() {
       attack: clip("attack", 3),
       death: clip("death", 4),
     },
+    walkSpeed: 1,
   };
 }
 
@@ -81,4 +82,19 @@ it("клоны делят ресурсы, но переключают анима
   expect(b.body.position.x).toBe(1);
   a.dispose();
   b.dispose();
+});
+
+it("темп шагов следует за скоростью бойца", () => {
+  const template = model();
+  template.clips.walk = new AnimationClip("walk", 1, [
+    new NumberKeyframeTrack(".position[x]", [0, 1], [0, 1]),
+  ]);
+  const slow = new Actor(template),
+    fast = new Actor(template);
+  slow.update(0.25, true, 0, 1);
+  fast.update(0.25, true, 0, 2);
+  expect(slow.body.position.x).toBeCloseTo(0.25);
+  expect(fast.body.position.x).toBeCloseTo(0.5);
+  slow.dispose();
+  fast.dispose();
 });

@@ -142,7 +142,7 @@ it("в овертайме второй юнит того же тика уже н
     };
   });
   sim.tick(commands);
-  for (let i = 0; i < 200 && !sim.match.result; i++) sim.tick();
+  for (let i = 0; i < 400 && !sim.match.result; i++) sim.tick();
   expect(sim.match.result).toBe("player");
   expect(sim.match.crowns).toEqual({ player: 1, enemy: 0 });
   expect(sim.towers.every((t) => t.side !== "player" || t.hp === t.maxHp)).toBe(true);

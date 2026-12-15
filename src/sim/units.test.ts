@@ -52,7 +52,7 @@ it.each(["player", "enemy"] as const)(
       sim.tick([spawn(start, side)]);
       const unit = sim.units[0]!;
       const bridgeRows = new Set<number>();
-      for (let i = 0; i < 20 * TICK_RATE; i++) {
+      for (let i = 0; i < 60 * TICK_RATE; i++) {
         const cell = simToCell(unit.pos)!;
         if (!grid.isWalkable(cell))
           throw new Error(`Недопустимый маршрут из ${start.col}, ${start.row}`);
@@ -80,7 +80,7 @@ it("выбирает ближайшую башню даже без боково�
   const sim = groundBattle(arena);
   sim.tick([spawn({ col: 4, row: 14 })]);
   const king = sim.towers.find((t) => t.side === "enemy" && t.slot.kind === "king")!;
-  for (let i = 0; i < 10 * TICK_RATE && king.hp === king.maxHp; i++) sim.tick();
+  for (let i = 0; i < 30 * TICK_RATE && king.hp === king.maxHp; i++) sim.tick();
   expect(king.hp).toBeLessThan(king.maxHp);
   expect(sim.units[0]!.pos).toEqual(cellCenter({ col: 7, row: 26 }));
 });

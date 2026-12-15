@@ -33,7 +33,7 @@ it("грифон призывается только на своей земле 
   sim.tick([play(sim, "griffin", 8, 14)]);
   const flyer = sim.units[0]!;
   const terrain = [];
-  for (let i = 0; i < 35; i++) {
+  for (let i = 0; i < 80; i++) {
     terrain.push(sim.grid.terrainAt(simToCell(flyer.pos)!));
     sim.tick();
   }
@@ -86,7 +86,7 @@ it("наземный боец перестраивает маршрут в об�
   sim.tick([play(sim, "rune-guard", 3, 8)]);
   sim.players.player.mana = 5;
   sim.tick([play(sim, "rune-obelisk", 3, 10)]);
-  for (let i = 0; i < 75; i++) {
+  for (let i = 0; i < 260; i++) {
     expect(sim.grid.isWalkable(simToCell(sim.units[0]!.pos)!)).toBe(true);
     sim.tick();
   }
@@ -163,7 +163,7 @@ it("боковая башня обстреливает грифона", () => {
   const sim = battle();
   sim.tick([play(sim, "griffin", 3, 14)]);
   const flyer = sim.units[0]!;
-  advance(sim, secondsToTicks(3));
+  advance(sim, secondsToTicks(8));
   expect(flyer.hp).toBeLessThan(flyer.maxHp);
 });
 

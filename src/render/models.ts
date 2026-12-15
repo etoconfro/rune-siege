@@ -8,6 +8,8 @@ interface UnitModel {
   height: number;
   idle: string;
   walk: string;
+  /** Скорость бойца (клеток в секунду), при которой клип ходьбы идёт в обычном темпе. */
+  walkSpeed: number;
   attack: string;
   death: string;
 }
@@ -17,6 +19,7 @@ const units: Record<string, UnitModel> = {
     height: 3.25,
     idle: "Idle",
     walk: "Walk",
+    walkSpeed: 0.75,
     death: "Death",
     attack: "Earthquake",
   },
@@ -24,7 +27,8 @@ const units: Record<string, UnitModel> = {
     file: "knight",
     height: 2.76,
     idle: "Idle",
-    walk: "Running_A",
+    walk: "Walking_A",
+    walkSpeed: 1,
     death: "Death_A",
     attack: "1H_Melee_Attack_Chop",
   },
@@ -32,7 +36,8 @@ const units: Record<string, UnitModel> = {
     file: "rogue_hooded",
     height: 2.43,
     idle: "2H_Ranged_Aiming",
-    walk: "Running_A",
+    walk: "Walking_A",
+    walkSpeed: 1,
     death: "Death_A",
     attack: "2H_Ranged_Shoot",
   },
@@ -41,6 +46,7 @@ const units: Record<string, UnitModel> = {
     height: 0.68,
     idle: "RatArmature|Rat_Idle",
     walk: "RatArmature|Rat_Run",
+    walkSpeed: 1.8,
     death: "RatArmature|Rat_Death",
     attack: "RatArmature|Rat_Attack",
   },
@@ -183,6 +189,7 @@ function prepare(gltf: GLTF) {
 interface Character {
   root: THREE.Group;
   clips: Record<"idle" | "walk" | "attack" | "death", THREE.AnimationClip>;
+  walkSpeed: number;
 }
 
 function character(gltf: GLTF, spec: UnitModel): Character {
@@ -219,7 +226,7 @@ function character(gltf: GLTF, spec: UnitModel): Character {
   root.scale.setScalar(scale);
   root.position.y = -bounds.min.y * scale;
   mixer.stopAllAction();
-  return { root, clips };
+  return { root, clips, walkSpeed: spec.walkSpeed };
 }
 
 export class Models {
@@ -293,7 +300,8 @@ export class Actor {
     this.current = action.play();
   }
 
-  update(delta: number, moving: boolean, readyAt: number) {
+  /** speed — скорость бойца в клетках в секунду: под неё подстраивается темп шагов. */
+  update(delta: number, moving: boolean, readyAt: number, speed = this.model.walkSpeed) {
     if (readyAt > this.readyAt) {
       this.readyAt = readyAt;
       this.attacking = true;
@@ -302,6 +310,8 @@ export class Actor {
       this.attacking = false;
       this.play(moving ? "walk" : "idle");
     }
+    if (this.current === this.mixer.clipAction(this.model.clips.walk))
+      this.current.timeScale = THREE.MathUtils.clamp(speed / this.model.walkSpeed, 0.5, 2);
     this.mixer.update(delta);
   }
 
