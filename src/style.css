@@ -287,3 +287,17 @@ h2 {
     font-size: 11px;
   }
 }
+
+.tower-hp {
+  position: fixed;
+  transform: translate(-50%, calc(-100% - 3px));
+  pointer-events: none;
+  font: 700 clamp(10px, 1.5dvh, 14px)/1.1 system-ui;
+  font-variant-numeric: tabular-nums;
+  color: white;
+  text-shadow:
+    0 1px 2px #101724,
+    0 0 3px #101724;
+  -webkit-text-stroke: 2px #101724;
+  paint-order: stroke fill;
+}

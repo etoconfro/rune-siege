@@ -151,3 +151,20 @@ it("вместо недоступного арбалетчика посылае�
   const command = next(sim, bot);
   expect(sim.players.enemy.hand[command.handIndex]!.id).toBe("rat-pack");
 });
+
+it("использует голема как щит против арбалетчика и не дублирует защиту в радиусе удара", () => {
+  const { sim, bot } = setup();
+  const handIndex = sim.players.player.hand.findIndex((c) => c.id === "crossbowman");
+  sim.tick([
+    { type: "play_card", side: "player", handIndex, tick: 0, pos: cellCenter({ col: 3, row: 14 }) },
+  ]);
+  const archer = { ...sim.units[0]!, pos: cellCenter({ col: 3, row: 18 }) };
+  const defender = { ...archer, side: "enemy" as const, id: archer.id + 1 };
+  const state = botState(sim, "enemy");
+  for (let tick = 0; tick <= 30; tick++)
+    expect(bot.decide({ ...state, tick, units: [archer, defender] })).toEqual([]);
+  const moves = [];
+  for (let tick = 31; tick <= 61; tick++)
+    moves.push(...bot.decide({ ...state, tick, units: [archer] }));
+  expect(state.hand[moves[0]!.handIndex]!.id).toBe("stone-golem");
+});

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import towers from "../data/towers.json";
 import { cards } from "./cards";
 import { ArenaGrid, cellCenter, rectCells, simToCell, type Side } from "../shared/grid";
 import { type GameCommand } from "./core";
@@ -125,7 +126,10 @@ it("главная башня молчит до первого полученн�
 });
 
 it("разрушение освобождает клетки, включает свою главную башню и меняет цель", () => {
-  const sim = battle(grid, { player: { ...stats, hp: 1000 }, enemy: stats });
+  const sim = battle(grid, {
+    player: { ...stats, hp: towers.king.hp, damage: towers.side.hp },
+    enemy: stats,
+  });
   const side = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
   const king = sim.towers.find((t) => t.side === "enemy" && t.slot.kind === "king")!;
   sim.tick([spawn("player")]);

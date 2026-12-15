@@ -7,12 +7,12 @@
     "target": "any",
     "count": 1,
     "unit": {
-      "hp": 170,
+      "hp": 650,
       "speed": 3,
-      "damage": 24,
+      "damage": 75,
       "attackRadius": 1,
       "aggroRadius": 4,
-      "cooldownTicks": 16
+      "cooldownTicks": 24
     }
   },
   {
@@ -23,12 +23,12 @@
     "target": "any",
     "count": 1,
     "unit": {
-      "hp": 65,
+      "hp": 250,
       "speed": 2.5,
-      "damage": 28,
-      "attackRadius": 5,
+      "damage": 70,
+      "attackRadius": 5.5,
       "aggroRadius": 6,
-      "cooldownTicks": 22
+      "cooldownTicks": 24
     }
   },
   {
@@ -39,12 +39,12 @@
     "target": "buildings",
     "count": 1,
     "unit": {
-      "hp": 520,
-      "speed": 1.4,
-      "damage": 55,
+      "hp": 2200,
+      "speed": 1.2,
+      "damage": 90,
       "attackRadius": 1,
       "aggroRadius": 0,
-      "cooldownTicks": 32
+      "cooldownTicks": 30
     }
   },
   {
@@ -55,12 +55,12 @@
     "target": "any",
     "count": 4,
     "unit": {
-      "hp": 32,
+      "hp": 90,
       "speed": 4.5,
-      "damage": 9,
+      "damage": 30,
       "attackRadius": 1,
       "aggroRadius": 3,
-      "cooldownTicks": 12
+      "cooldownTicks": 14
     }
   }
 ]
