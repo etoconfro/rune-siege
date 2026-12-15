@@ -66,3 +66,71 @@
 - Фон главного меню (1920×1080): «panoramic view of a fantasy valley with two rival castles,
   blue and red, separated by a river with wooden bridges, morning light».
 - Обложки новых карт — в том же стиле, что и существующие, 320×320, `public/cards/<id>.webp`.
+
+## 4. Единый набор бойцов (главный шаг к качеству)
+
+Сейчас бойцы взяты из трёх разных бесплатных наборов, и это заметно. Цель — пять бойцов,
+нарисованных «одной рукой» в стиле обложек карт: крупная голова (примерно треть роста),
+короткие ноги, толстые руки, яркие цвета, простой читаемый силуэт.
+
+### Как делать (по шагам)
+
+1. **Картинка-образец.** В генераторе картинок загрузи обложку карты бойца из
+   `public/cards/` как образец и попроси «лист персонажа»: тот же герой целиком, в полный
+   рост, спереди, в A-позе, на белом фоне. Промпты ниже.
+2. **3D по картинке.** В Meshy или Tripo выбери «Image to 3D», загрузи лист персонажа.
+   Настройки: low-poly / до 10 000 треугольников, текстура 1024, стиль «cartoon» или
+   «hand-painted», если есть.
+3. **Скелет и анимации.**
+   - Люди (страж, арбалетчик): в Meshy или Tripo включи авто-риг, либо загрузи модель
+     в Mixamo (бесплатно) и возьми анимации Idle, Walking, Sword Slash / Shooting Arrow,
+     Dying. Выгрузи с галочкой «In Place».
+   - Голем, крыса, грифон: авто-риг в Meshy/Tripo (для четвероногих и крылатых там есть
+     свои шаблоны). Нужны idle, walk (у грифона fly), attack, death.
+4. **Выгрузка:** формат **GLB**, модель смотрит вперёд, стоит ногами на земле.
+5. Пришли мне файлы — я подключу их в игру, подгоню рост, скорость шагов и удар.
+
+Синие и красные цвета команд я добавляю сам (кольцо под ногами, полоски), поэтому
+делай каждого бойца **в одной версии**, без командных цветов на броне — или в
+нейтральных: серебро, кожа, золото.
+
+### Общий хвост для листов персонажей
+
+> full body character sheet, front view, A-pose, standing on flat ground, plain white
+> background, stylized cartoon 3D render, chunky proportions with oversized head and hands,
+> short legs, bold readable silhouette, smooth hand-painted textures, vibrant saturated
+> colors, soft studio lighting, original fantasy design, no text, no watermark
+
+### Рунный страж (ближний бой) — образец `public/cards/rune-guard.webp`
+
+> Brave young knight with a big friendly face and confident grin, rounded steel helmet with
+> an open face, short blue-grey plume, polished silver plate armor with gold trim, a glowing
+> purple rune engraved on the chest plate, round wooden shield with a metal rim, short
+> broad sword
+
+### Арбалетчик (дальний бой) — образец `public/cards/crossbowman.webp`
+
+> Nimble young ranger with a hooded green cloak, freckles and sharp determined eyes, leather
+> vest with straps and pouches, a heavy wooden crossbow with brass fittings held in both
+> hands, quiver of bolts on the back, soft leather boots
+
+### Каменный голем (тяжёлый) — образец `public/cards/stone-golem.webp`
+
+> Massive friendly-looking stone golem made of rounded mossy boulders, huge rock fists
+> bigger than its head, small head sunk between the shoulders, two glowing cyan rune eyes,
+> glowing cyan rune carvings on the chest, short thick legs
+
+### Крысиная свора (рой) — образец `public/cards/rat-pack.webp`
+
+> Mischievous cartoon rat standing on hind legs, oversized head with big round ears and
+> buck teeth, cheeky grin, scruffy brown fur, a tiny leather scrap armor and a red bandana,
+> long pink tail, small claws
+
+### Грифон (летающий) — образец `public/cards/griffin.webp`
+
+> Proud cartoon griffin, white eagle head with big expressive eyes and a golden beak, tan
+> lion body with a tufted tail, large spread feathered wings in white and gold, chunky cute
+> proportions, wings spread in a T-pose for rigging
+
+Важно: делай всех пятерых в **одном** генераторе и с одним и тем же хвостом промпта —
+тогда пропорции, свет и текстуры совпадут.
