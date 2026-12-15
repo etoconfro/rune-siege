@@ -2,10 +2,12 @@
  * Техническая 3D-сцена арены: клетки, башни-заглушки, подсветка зоны размещения,
  * выбор клетки мышью/касанием. Только отображение — правила берутся из src/shared/grid.ts.
  */
+import type { BattleGrid } from "../sim/navigation";
+import type { Tower } from "../sim/combat";
 import type { Unit } from "../sim/units";
 import * as THREE from "three";
 import {
-  ArenaGrid,
+  type TowerSlot,
   cellToWorld,
   rectCells,
   simToWorld,
@@ -47,7 +49,7 @@ export class ArenaView {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly grid: ArenaGrid,
+    private readonly grid: BattleGrid,
   ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -113,9 +115,76 @@ export class ArenaView {
     player: new THREE.MeshLambertMaterial({ color: 0x205aff }),
     enemy: new THREE.MeshLambertMaterial({ color: 0xff3420 }),
   };
+  private readonly towers = new Map<
+    TowerSlot,
+    THREE.Mesh<THREE.BoxGeometry, THREE.MeshLambertMaterial>
+  >();
   private readonly meshes = new Map<number, THREE.Mesh>();
 
-  render(units: readonly Readonly<Unit>[], alpha: number): void {
+  private readonly plane = new THREE.PlaneGeometry(1, 1);
+  private readonly track = new THREE.MeshBasicMaterial({
+    color: 0x101724,
+    depthTest: false,
+    depthWrite: false,
+  });
+  private readonly fill = new THREE.MeshBasicMaterial({
+    color: 0x54ef88,
+    depthTest: false,
+    depthWrite: false,
+  });
+  private readonly bars = new Map<THREE.Mesh, THREE.Mesh>();
+
+  private health(mesh: THREE.Mesh, ratio: number, height: number, width: number): void {
+    let fill = this.bars.get(mesh);
+    if (!fill) {
+      const track = new THREE.Mesh(this.plane, this.track);
+      track.quaternion.copy(this.camera.quaternion);
+      track.position.y = height;
+      track.scale.set(width, 0.24, 1);
+      track.renderOrder = 1;
+      fill = new THREE.Mesh(this.plane, this.fill);
+      fill.renderOrder = 2;
+      track.add(fill);
+      mesh.add(track);
+      this.bars.set(mesh, fill);
+    }
+    fill.scale.set(0.94 * ratio, 0.68, 1);
+    fill.position.x = (ratio - 1) * 0.47;
+  }
+
+  render(
+    units: readonly Readonly<Unit>[],
+    towers: readonly Readonly<Tower>[],
+    alpha: number,
+  ): void {
+    const live = new Set(units.map((u) => u.id));
+    for (const [id, mesh] of this.meshes) {
+      if (live.has(id)) continue;
+      this.bars.delete(mesh);
+      this.scene.remove(mesh);
+      this.meshes.delete(id);
+    }
+    for (const tower of towers) {
+      const slot = tower.slot;
+      const box = this.towers.get(slot);
+      if (!box) continue;
+      if (tower.hp > 0) {
+        const { height, depth, width } = box.geometry.parameters;
+        this.health(box, tower.hp / tower.maxHp, height / 2 + depth / 2 + 0.45, width);
+        continue;
+      }
+      this.bars.delete(box);
+      this.scene.remove(box);
+      box.geometry.dispose();
+      box.material.dispose();
+      this.towers.delete(slot);
+      for (const cell of rectCells(slot.area)) {
+        const index = this.index(cell);
+        this.baseColors[index]!.setHex(TERRAIN_COLORS[this.grid.terrainAt(cell)]);
+        if (this.grid.canPlaceUnit(cell, "player")) this.placementSet.add(index);
+      }
+      this.refreshColors();
+    }
     for (const unit of units) {
       let mesh = this.meshes.get(unit.id);
       if (!mesh) {
@@ -123,6 +192,7 @@ export class ArenaView {
         this.meshes.set(unit.id, mesh);
         this.scene.add(mesh);
       }
+      this.health(mesh, unit.hp / unit.maxHp, 1.1, 1.2);
       const { previous, pos } = unit;
       const world = simToWorld(
         {
@@ -162,6 +232,7 @@ export class ArenaView {
         new THREE.MeshLambertMaterial({ color: tower.side === "player" ? 0x4a78d9 : 0xd9534a }),
       );
       box.position.set((first.x + last.x) / 2, h / 2, (first.z + last.z) / 2);
+      this.towers.set(tower, box);
       this.scene.add(box);
     }
   }

@@ -1,1 +1,1 @@
-{ "hp": 100, "speed": 3 }
+{ "hp": 100, "speed": 3, "damage": 24, "attackRadius": 1, "aggroRadius": 4, "cooldownTicks": 16 }

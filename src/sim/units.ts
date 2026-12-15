@@ -1,93 +1,43 @@
+import { attack, createTower, nearestEnemy, type Fighter, type Tower } from "./combat";
+import { BattleGrid, distanceSquared, path, route, type Route } from "./navigation";
 import stats from "../data/test-unit.json";
-import {
-  ArenaGrid,
-  cellCenter,
-  laneOfCol,
-  rectCells,
-  simToCell,
-  type GridPos,
-  type Side,
-  type SimPos,
-} from "../shared/grid";
+import { ArenaGrid, cellCenter, simToCell, type Side, type SimPos } from "../shared/grid";
 import { TICK_RATE, type GameCommand } from "./core";
 
-export interface Unit {
-  readonly id: number;
-  readonly side: Side;
-  readonly speed: number; // единиц арены в секунду
-  hp: number;
-  pos: SimPos;
+export interface Unit extends Fighter {
+  readonly speed: number;
+  readonly aggroRadius: number;
   previous: SimPos;
 }
 
-// Поиск в ширину только при размещении. Порядок соседей фиксирует выбор при равных путях.
-function path(grid: ArenaGrid, start: GridPos, goal: GridPos, side: Side): GridPos[] {
-  const queue = [start];
-  const parent = new Map<GridPos, GridPos>();
-  const seen = new Set([start.row * grid.cfg.width + start.col]);
-  const forward = side === "player" ? 1 : -1;
-  for (const cell of queue) {
-    if (cell.col === goal.col && cell.row === goal.row) {
-      const result = [];
-      for (let p = cell; p !== start; p = parent.get(p)!) result.push(p);
-      return result.reverse();
-    }
-    const { col, row } = cell;
-    for (const next of [
-      { col, row: row + forward },
-      { col: col - 1, row },
-      { col: col + 1, row },
-      { col, row: row - forward },
-    ]) {
-      const key = next.row * grid.cfg.width + next.col;
-      if (seen.has(key) || !grid.isOwnHalf(next, side) || !grid.isWalkable(next)) continue;
-      seen.add(key);
-      parent.set(next, cell);
-      queue.push(next);
-    }
-  }
-  throw new Error("Нет пути по берегу");
-}
-
-function route(grid: ArenaGrid, start: GridPos, side: Side): SimPos[] {
-  const cfg = grid.cfg;
-  const lane = laneOfCol(start.col, cfg);
-  const col = cfg.bridgeCols
-    .filter((c) => laneOfCol(c, cfg) === lane)
-    .sort((a, b) => Math.abs(a - start.col) - Math.abs(b - start.col))[0]!;
-  const direction = side === "player" ? 1 : -1;
-  const rows = [...cfg.riverRows].sort((a, b) => direction * (a - b));
-  const entrance = { col, row: rows[0]! - direction };
-  const exit = { col, row: rows[rows.length - 1]! + direction };
-  const enemy = side === "player" ? "enemy" : "player";
-  // Расстояние до ближайшей клетки башни с противоположного берега.
-  const distance = (cell: GridPos) => (cell.col - col) ** 2 + (cell.row - exit.row) ** 2;
-  const target = grid.towers
-    .filter((t) => t.side === enemy)
-    .flatMap((t) => rectCells(t.area))
-    .sort((a, b) => distance(a) - distance(b))[0]!;
-  const stop = { col: target.col, row: target.row - direction };
-  return [
-    ...path(grid, start, entrance, side),
-    ...rows.map((row) => ({ col, row })),
-    exit,
-    ...path(grid, exit, stop, enemy),
-  ].map((cell) => cellCenter(cell, cfg));
-}
-
 interface MovingUnit extends Unit {
-  route: SimPos[];
-  next: number;
+  plan: Route;
+  pursuit?: { id: number; col: number; row: number };
+}
+
+// Сохраняем путь погони, пока цель остаётся в той же клетке.
+function chase(grid: BattleGrid, unit: MovingUnit, target: Unit): void {
+  const goal = simToCell(target.pos, grid.cfg)!;
+  const prev = unit.pursuit;
+  if (!prev || prev.id !== target.id || prev.col !== goal.col || prev.row !== goal.row) {
+    const start = simToCell(unit.pos, grid.cfg)!;
+    const points = path(grid, start, goal, unit.side).map((cell) => cellCenter(cell, grid.cfg));
+    points.push(target.pos);
+    unit.plan = { points, next: 0, target: undefined };
+    unit.pursuit = { id: target.id, ...goal };
+  }
+  const plan = unit.plan;
+  plan.points[plan.points.length - 1] = target.pos;
+  advance(unit);
 }
 
 function advance(unit: MovingUnit): void {
-  unit.previous = unit.pos;
   let remaining = unit.speed / TICK_RATE;
-  while (remaining > 0 && unit.next < unit.route.length) {
-    const goal = unit.route[unit.next]!;
+  while (remaining > 0 && unit.plan.next < unit.plan.points.length) {
+    const goal = unit.plan.points[unit.plan.next]!;
     const dx = goal.x - unit.pos.x;
     const dy = goal.y - unit.pos.y;
-    const distance = Math.hypot(dx, dy);
+    const distance = Math.sqrt(dx * dx + dy * dy);
     if (distance > remaining) {
       unit.pos = {
         x: unit.pos.x + (dx * remaining) / distance,
@@ -97,14 +47,27 @@ function advance(unit: MovingUnit): void {
     }
     unit.pos = goal;
     remaining -= distance;
-    unit.next++;
+    unit.plan.next++;
   }
 }
 
 export class Simulation {
-  private readonly active: MovingUnit[] = [];
+  private active: MovingUnit[] = [];
   private currentTick = 0;
-  constructor(private readonly grid: ArenaGrid) {}
+  private nextId = 1;
+  readonly grid: BattleGrid;
+  private readonly defenses: Tower[];
+  constructor(
+    grid: ArenaGrid,
+    private readonly unitStats: Record<Side, typeof stats> = { player: stats, enemy: stats },
+  ) {
+    this.grid = new BattleGrid(grid.cfg);
+    this.defenses = this.grid.towers.map((slot) => createTower(slot, this.nextId++, grid.cfg));
+  }
+
+  get towers(): readonly Readonly<Tower>[] {
+    return this.defenses;
+  }
 
   get units(): readonly Readonly<Unit>[] {
     return this.active;
@@ -122,16 +85,55 @@ export class Simulation {
       if (!cell || !this.grid.canPlaceUnit(cell, side)) continue;
       const origin = cellCenter(cell, this.grid.cfg);
       this.active.push({
-        id: this.active.length + 1,
+        id: this.nextId++,
         side,
-        ...stats,
+        ...this.unitStats[side],
+        maxHp: this.unitStats[side].hp,
+        readyAt: 0,
         pos: origin,
         previous: origin,
-        route: route(this.grid, cell, side),
-        next: 0,
+        plan: route(this.grid, origin, side),
       });
     }
-    for (const unit of this.active) advance(unit);
+    // Башни получили первые ID. Урон применяется сразу, погибшие пропускают ход.
+    for (const tower of this.defenses) {
+      if (tower.hp === 0 || !tower.enabled || tower.readyAt > this.currentTick) continue;
+      const enemy = nearestEnemy(tower, this.active, tower.attackRadius);
+      if (enemy) attack(tower, enemy, this.currentTick);
+    }
+    for (const unit of this.active) if (unit.hp > 0) this.act(unit);
+    this.active = this.active.filter((unit) => unit.hp > 0);
     this.currentTick++;
+  }
+
+  private act(unit: MovingUnit): void {
+    unit.previous = unit.pos;
+    const enemy = nearestEnemy(unit, this.active, unit.aggroRadius);
+    const range = unit.attackRadius ** 2;
+    if (enemy) {
+      if (distanceSquared(unit.pos, enemy.pos) <= range) attack(unit, enemy, this.currentTick);
+      else chase(this.grid, unit, enemy);
+      return;
+    }
+    if (unit.pursuit || (unit.plan.target && !this.grid.standing(unit.plan.target))) {
+      unit.pursuit = undefined;
+      unit.plan = route(this.grid, unit.pos, unit.side);
+    }
+    const tower = this.defenses.find((t) => t.slot === unit.plan.target);
+    if (!tower) return;
+    if (!tower.cells.some((cell) => distanceSquared(unit.pos, cell) <= range)) {
+      advance(unit);
+      return;
+    }
+    if (unit.readyAt > this.currentTick) return;
+    attack(unit, tower, this.currentTick);
+    tower.enabled = true;
+    if (tower.hp === 0) {
+      this.grid.destroy(tower.slot);
+      if (tower.slot.kind === "side") {
+        const king = this.defenses.find((t) => t.side === tower.side && t.slot.kind === "king");
+        if (king) king.enabled = true;
+      }
+    }
   }
 }
