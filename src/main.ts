@@ -31,7 +31,7 @@ try {
   // Картинки итога загружаем заранее, чтобы в конце матча они появились сразу.
   for (const name of ["victory", "defeat"])
     new Image().src = `${import.meta.env.BASE_URL}ui/${name}.webp`;
-  info.textContent = "Перетащите карту на поле";
+  info.textContent = "Перетащите карту на поле или коснитесь карты, затем поля";
   const seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
   document.getElementById("seed")!.textContent = `Seed ${seed}`;
   const sim = new Simulation(new ArenaGrid(), seed);
@@ -245,7 +245,7 @@ try {
       if (card && !dragging) audio.play("pick");
       dragging = card;
       if (!card) {
-        info.textContent = "Перетащите карту на поле";
+        info.textContent = "Перетащите карту на поле или коснитесь карты, затем поля";
         document.body.classList.remove("over-arena");
         // Карту отпустили: подсветка клетки и призрак не должны ждать движения мыши.
         view.setHovered(null);
@@ -285,11 +285,11 @@ try {
     // Клетки видны только пока игрок держит карту.
     view.setHovered(dragging ? hit : null);
     info.textContent = !dragging
-      ? "Перетащите карту на поле"
+      ? "Перетащите карту на поле или коснитесь карты, затем поля"
       : !cell
-        ? "Отпустите над полем"
+        ? "Ведите на поле"
         : valid
-          ? "Отпустите, чтобы поставить"
+          ? "Отпустите или коснитесь — боец встанет здесь"
           : "Сюда нельзя — карта встанет у края зоны";
   });
 
