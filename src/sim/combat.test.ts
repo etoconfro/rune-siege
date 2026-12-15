@@ -61,9 +61,10 @@ it("сильнейший побеждает, погибший исчезает �
 });
 
 it("при равных расстояниях атакует меньший ID, погибший не отвечает в том же тике", () => {
-  const lethal = { ...stats, attackRadius: 3, damage: stats.hp };
+  const lethal = { ...stats, attackRadius: 3.5, damage: stats.hp };
   const sim = battle(grid, { player: lethal, enemy: lethal });
-  sim.tick([spawn("player"), spawn("enemy"), spawn("enemy")]);
+  // Два врага на равном расстоянии слева и справа: на одну клетку двоих не поставить.
+  sim.tick([spawn("player"), spawn("enemy", 2), spawn("enemy", 4)]);
   expect(sim.units.map((u) => u.side)).toEqual(["enemy"]);
   expect(sim.units[0]!.id).toBe(sim.towers.length + 3);
 });

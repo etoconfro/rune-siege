@@ -1,6 +1,7 @@
 import { griffinPlaceholder, type Animated, type Models } from "./models";
 import { Indicators } from "./indicators";
 import { landscape } from "./scenery";
+import { buildTerrain, type Terrain } from "./terrain";
 import { facing, targetPosition } from "./facing";
 import { nearestAllowed, type GroundPoint } from "./placement";
 import { Effects } from "./effects";
@@ -23,7 +24,6 @@ import {
   type GridPos,
   type SimPos,
   type Side,
-  type Terrain,
 } from "../shared/grid";
 
 /** События боя для звука. Отрисовка сообщает о них, когда показывает. */
@@ -34,7 +34,7 @@ export type ViewEvent =
   | { type: "death"; id: string; side: Side; pos: THREE.Vector3 }
   | { type: "tower-destroyed"; king: boolean; side: Side; pos: THREE.Vector3 }
   | { type: "building-destroyed"; pos: THREE.Vector3 }
-  | { type: "fireball"; pos: THREE.Vector3 }
+  | { type: "fireball"; side: Side; pos: THREE.Vector3 }
   | { type: "explosion"; pos: THREE.Vector3 };
 
 /** Цель удара, запомненная до шага симуляции: после удара она может исчезнуть. */
@@ -45,15 +45,26 @@ interface Aim {
 
 const easeOutBack = (t: number) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
 
-const TERRAIN_COLORS: Record<Terrain, number> = {
-  ground: 0x68ac61,
-  river: 0x299cc8,
-  bridge: 0xc98a54,
-  blocked: 0x333333,
-  tower: 0x859061,
-};
-const PLACEMENT_TINT = new THREE.Color(0xb6f06b);
+const PLACEMENT_TINT = new THREE.Color(0xd8ff9a);
 const HOVER_COLOR = new THREE.Color(0xffe066);
+
+/** Скруглённая плитка с мягким краем для подсветки клеток. */
+function tileTexture() {
+  const size = 64;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d")!;
+  g.fillStyle = "rgba(255,255,255,0.55)";
+  g.beginPath();
+  g.roundRect(5, 5, size - 10, size - 10, 12);
+  g.fill();
+  g.strokeStyle = "white";
+  g.lineWidth = 4;
+  g.stroke();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 
 /** Наклон камеры от горизонта в градусах. Камера не вращается. */
 const CAMERA_PITCH_DEG = 45;
@@ -85,8 +96,34 @@ export function arenaFrame(
   };
 }
 
+type Flashy = THREE.Material & { emissive: THREE.Color };
+
+/**
+ * Свои копии материалов, чтобы вспыхивать белым при попадании, не задевая
+ * других бойцов той же модели. Копии используют ту же программу шейдера.
+ */
+function ownMaterials(root: THREE.Object3D): Flashy[] {
+  const list: Flashy[] = [];
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const copy = (m: THREE.Material) => {
+      const c = m.clone();
+      if ("emissive" in c && c.emissive instanceof THREE.Color) list.push(c as Flashy);
+      return c;
+    };
+    node.material = Array.isArray(node.material) ? node.material.map(copy) : copy(node.material);
+  });
+  return list;
+}
+
+function flash(materials: readonly Flashy[], amount: number) {
+  for (const m of materials) m.emissive.setRGB(amount, amount * 0.92, amount * 0.8);
+}
+
 interface Pawn {
   root: THREE.Group;
+  flash: Flashy[];
+  flashing: boolean;
   actor?: Animated;
   dying?: number;
   readyAt: number;
@@ -111,15 +148,15 @@ export class ArenaView {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera();
-  private readonly tiles: THREE.InstancedMesh;
   private readonly placementOverlay: THREE.InstancedMesh;
-  private readonly baseColors: THREE.Color[] = [];
+  private readonly terrain: Terrain;
   private readonly placementSet: Set<number>;
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private showPlacement = false;
   private selected: Card | null = null;
   private revision = -1;
+  private crowdRevision = -1;
   private footprint = new Set<number>();
   private hovered: number | null = null;
 
@@ -131,56 +168,50 @@ export class ArenaView {
     this.fx = new Effects(this.scene, this.camera, canvas);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.scene.background = new THREE.Color(0x182b37);
+    // Мягкая передача ярких цветов без пересвета: мультяшная палитра остаётся сочной.
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.scene.background = new THREE.Color(0x2f5a2c);
 
-    this.scene.add(new THREE.HemisphereLight(0xfff9ef, 0x94a6c0, 1.95));
-    const sun = new THREE.DirectionalLight(0xfff1cd, 1.92);
-    sun.position.set(-8, 24, 10);
+    this.scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x6b8a4e, 1.7));
+    const sun = new THREE.DirectionalLight(0xffe2b0, 2.5);
+    sun.position.set(-10, 24, 8);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     sun.castShadow = true;
     Object.assign(sun.shadow.camera, {
-      left: -21,
-      right: 21,
-      top: 21,
-      bottom: -21,
+      left: -25,
+      right: 25,
+      top: 23,
+      bottom: -23,
       near: 0.5,
       far: 56,
     });
     sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.mapSize.set(1024, 1024);
-    sun.shadow.radius = 2;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.radius = 3;
     sun.shadow.normalBias = 0.035;
     sun.shadow.bias = -0.0003;
+    this.terrain = buildTerrain(
+      this.scene,
+      grid.cfg,
+      grid.towers,
+      this.renderer.capabilities.getMaxAnisotropy(),
+    );
     landscape(this.scene, models, grid.cfg);
     this.scene.add(sun);
 
     const { width, height } = grid.cfg;
-    const geometry = new THREE.BoxGeometry(0.982, 0.1, 0.982);
-    const material = new THREE.MeshLambertMaterial();
-    this.tiles = new THREE.InstancedMesh(geometry, material, width * height);
-    const m = new THREE.Matrix4();
-    for (let row = 0; row < height; row++) {
-      for (let col = 0; col < width; col++) {
-        const i = this.index({ col, row });
-        const w = cellToWorld({ col, row }, grid.cfg);
-        const terrain = grid.terrainAt({ col, row });
-        const y = terrain === "river" ? -0.15 : 0;
-        m.makeTranslation(w.x, y - 0.05, w.z);
-        this.tiles.setMatrixAt(i, m);
-        this.baseColors[i] = new THREE.Color(TERRAIN_COLORS[terrain]);
-      }
-    }
-    this.tiles.receiveShadow = true;
-    this.scene.add(this.tiles);
     // При низком ракурсе крыши могут скрывать клетки. Подсветка видна и поверх них.
     this.placementOverlay = new THREE.InstancedMesh(
-      new THREE.PlaneGeometry(0.96, 0.96).rotateX(-Math.PI / 2),
+      new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({
+        map: tileTexture(),
         transparent: true,
-        opacity: 0.38,
+        opacity: 0.62,
         depthTest: false,
         depthWrite: false,
+        toneMapped: false,
       }),
       width * height,
     );
@@ -196,11 +227,14 @@ export class ArenaView {
     this.refreshColors();
 
     this.resize();
+    // Холст меняет размер не только вместе с окном: например, когда в руке появляются карты.
+    new ResizeObserver(() => this.resize()).observe(canvas);
     window.addEventListener("resize", () => this.resize());
   }
 
   private placement() {
     this.revision = this.grid.revision;
+    this.crowdRevision = this.grid.crowdRevision;
     this.placementSet.clear();
     this.placementCenters.length = 0;
     for (let row = 0; row < this.grid.cfg.height; row++)
@@ -339,7 +373,7 @@ export class ArenaView {
         if (actor) actors.push(actor);
         if (card.count > 1)
           body.position.add(
-            new THREE.Vector3(member % 2 === 0 ? -0.49 : 0.49, 0, member < 2 ? -0.57 : 0.57),
+            new THREE.Vector3(member % 2 === 0 ? -0.26 : 0.26, 0, member < 2 ? 0.26 : -0.26),
           );
         parts.push(body);
       }
@@ -371,7 +405,10 @@ export class ArenaView {
     player: new THREE.MeshLambertMaterial({ color: 0x205aff }),
     enemy: new THREE.MeshLambertMaterial({ color: 0xff3420 }),
   };
-  private readonly towers = new Map<TowerSlot, { root: THREE.Group; bar: number }>();
+  private readonly towers = new Map<
+    TowerSlot,
+    { root: THREE.Group; bar: number; flash: Flashy[] }
+  >();
   private readonly labels = new Map<TowerSlot, HTMLSpanElement>();
   private readonly pawns = new Map<number, Pawn>();
   private readonly obelisks = new Map<number, THREE.Object3D>();
@@ -431,7 +468,7 @@ export class ArenaView {
         performance.now(),
         ((spell.detonateAt - this.tick) / TICK_RATE) * 1000,
       );
-      this.onEvent?.({ type: "fireball", pos: target });
+      this.onEvent?.({ type: "fireball", side: spell.side, pos: target });
     }
     const now = performance.now();
     for (const [id, marker] of this.markers) {
@@ -468,6 +505,7 @@ export class ArenaView {
   ): void {
     this.effects(spells);
     const now = performance.now();
+    this.terrain.update(now / 1000);
     const delta = (now - this.lastFrame) / 1000;
     this.lastFrame = now;
     if (this.ghost?.root.visible) for (const a of this.ghost.actors) a.update(delta, false, 0);
@@ -492,6 +530,7 @@ export class ArenaView {
         this.scene.add(mesh);
         this.buildingBorn.set(b.id, now);
         this.fx.dust(mesh.position, 14, 1.3);
+        this.fx.summon(mesh.position, b.side, now, 1.8);
         this.onEvent?.({
           type: "spawn",
           id: "rune-obelisk",
@@ -507,7 +546,7 @@ export class ArenaView {
       const hit = this.watched.get(b)!;
       const shake = Math.max(0, 1 - (now - hit.hitAt) / 140);
       mesh.scale.set(1 + 0.06 * shake, 1 - 0.08 * shake, 1 + 0.06 * shake);
-      this.indicators.health(mesh.position, b.hp / b.maxHp, 3.5, 2);
+      this.indicators.health(mesh.position, b.hp / b.maxHp, 3.5, 2, b.side);
     }
     for (const tower of towers) {
       const slot = tower.slot;
@@ -526,7 +565,14 @@ export class ArenaView {
           0,
           (Math.random() - 0.5) * 0.12 * shake,
         );
-        this.indicators.health(root.position, tower.hp / tower.maxHp, bar, slot.area.width - 0.3);
+        flash(visual.flash, shake * 0.16);
+        this.indicators.health(
+          root.position,
+          tower.hp / tower.maxHp,
+          bar,
+          slot.area.width - 0.3,
+          tower.side,
+        );
         if (label.textContent !== String(tower.hp)) label.textContent = String(tower.hp);
         continue;
       }
@@ -551,11 +597,9 @@ export class ArenaView {
         this.scene.add(ruins);
         this.ruins.push(ruins);
       }
-      for (const cell of rectCells(slot.area))
-        this.baseColors[this.index(cell)]!.setHex(TERRAIN_COLORS[this.grid.terrainAt(cell)]);
     }
     for (const ruin of this.ruins) ruin.visible = !this.showPlacement;
-    if (this.revision !== this.grid.revision) {
+    if (this.revision !== this.grid.revision || this.crowdRevision !== this.grid.crowdRevision) {
       this.placement();
       this.refreshColors();
     }
@@ -582,6 +626,7 @@ export class ArenaView {
         pawn.actor.dispose();
       }
       this.fx.puff(pawn.root.position.clone().setY(Math.max(0.3, pawn.root.position.y)));
+      for (const m of pawn.flash) m.dispose();
       pawn.root.removeFromParent();
       this.pawns.delete(id);
     }
@@ -594,13 +639,24 @@ export class ArenaView {
         root.rotation.y = unit.side === "player" ? Math.PI : 0;
         root.userData = { card: unit.card.id, side: unit.side };
         this.scene.add(root);
-        pawn = { root, actor, readyAt: 0, hp: unit.hp, bornAt: now, hitAt: -1e9 };
+        pawn = {
+          root,
+          actor,
+          flash: ownMaterials(root),
+          flashing: false,
+          readyAt: 0,
+          hp: unit.hp,
+          bornAt: now,
+          hitAt: -1e9,
+        };
         this.pawns.set(unit.id, pawn);
         const ground = simToWorld(unit.pos);
         const at = new THREE.Vector3(ground.x, 0, ground.z);
         if (unit.movement === "air") this.fx.sparks(at.setY(2.2), 0xfff4d0, 10, 2.5);
-        else if (unit.member === 0 || unit.card.count === 1)
+        else if (unit.member === 0 || unit.card.count === 1) {
           this.fx.dust(at, 12, unit.card.count > 1 ? 1.4 : 1);
+          this.fx.summon(at, unit.side, now, unit.card.id === "stone-golem" ? 1.6 : 1.1);
+        }
         if (unit.member === 0 || unit.card.count === 1)
           this.onEvent?.({ type: "spawn", id: unit.card.id, side: unit.side, pos: at });
       }
@@ -642,17 +698,22 @@ export class ArenaView {
       const grow = 0.3 + 0.7 * easeOutBack(born);
       root.position.y += (1 - born) * 1.2;
       root.scale.set(grow * (1 + 0.1 * hit), grow * (1 - 0.14 * hit), grow * (1 + 0.1 * hit));
-      if (rat) {
-        root.position.x += unit.member % 2 === 0 ? -0.49 : 0.49;
-        root.position.z += unit.member < 2 ? -0.57 : 0.57;
+      // Вспышка при попадании: белый отсвет на 130 мс.
+      if (hit > 0 || pawn.flashing) {
+        flash(pawn.flash, hit * 0.75);
+        pawn.flashing = hit > 0;
       }
-      this.indicators.ring(root.position, unit.side, rat ? 0.49 : golem ? 1.34 : 0.99);
-      this.indicators.health(
-        root.position,
-        unit.hp / unit.maxHp,
-        rat ? 1.1 : golem ? 4.3 : air ? 2.28 : 3.57,
-        rat ? 0.84 : golem ? 2.35 : 1.75,
-      );
+      this.indicators.ring(root.position, unit.side, rat ? 0.4 : golem ? 1.1 : 0.78);
+      this.indicators.shadow(root.position, air ? 0.9 : rat ? 0.45 : golem ? 1.3 : 0.75, air);
+      // Полоска здоровья — только у раненых бойцов.
+      if (unit.hp < unit.maxHp)
+        this.indicators.health(
+          root.position,
+          unit.hp / unit.maxHp,
+          rat ? 1.1 : golem ? 4.3 : air ? 2.28 : 3.57,
+          rat ? 0.84 : golem ? 2.35 : 1.75,
+          unit.side,
+        );
     }
     this.directions.clear();
     this.shots.clear();
@@ -828,28 +889,20 @@ export class ArenaView {
   }
 
   private refreshColors(): void {
-    const c = new THREE.Color();
     const overlay = this.placementOverlay;
     overlay.count = 0;
     const matrix = new THREE.Matrix4();
-    for (let i = 0; i < this.baseColors.length; i++) {
-      c.copy(this.baseColors[i] ?? HOVER_COLOR);
-      const col = i % this.grid.cfg.width,
-        row = Math.floor(i / this.grid.cfg.width);
-      if ((col + row) % 2 === 0) c.multiplyScalar(0.925);
+    const { width, height } = this.grid.cfg;
+    for (let i = 0; i < width * height; i++) {
       const hovered = i === this.hovered || this.footprint.has(i);
-      if (this.showPlacement && (hovered || this.placementSet.has(i))) {
-        const w = cellToWorld({ col, row }, this.grid.cfg);
-        overlay.setMatrixAt(overlay.count, matrix.makeTranslation(w.x, 0, w.z));
-        overlay.setColorAt(overlay.count++, hovered ? HOVER_COLOR : PLACEMENT_TINT);
-      }
-      if (hovered) c.copy(HOVER_COLOR);
-      this.tiles.setColorAt(i, c);
+      if (!hovered && !(this.showPlacement && this.placementSet.has(i))) continue;
+      const w = cellToWorld({ col: i % width, row: Math.floor(i / width) }, this.grid.cfg);
+      overlay.setMatrixAt(overlay.count, matrix.makeTranslation(w.x, 0.02, w.z));
+      overlay.setColorAt(overlay.count++, hovered ? HOVER_COLOR : PLACEMENT_TINT);
     }
     overlay.visible = overlay.count > 0;
     overlay.instanceMatrix.needsUpdate = true;
     if (overlay.instanceColor) overlay.instanceColor.needsUpdate = true;
-    if (this.tiles.instanceColor) this.tiles.instanceColor.needsUpdate = true;
   }
 
   private highestBar = 0;
@@ -888,7 +941,7 @@ export class ArenaView {
         this.highestBar,
         bar * Math.cos(pitch) - root.position.z * Math.sin(pitch),
       );
-      this.towers.set(tower, { root, bar });
+      this.towers.set(tower, { root, bar, flash: model ? ownMaterials(model) : [] });
       const label = document.createElement("span");
       label.className = "tower-hp";
       this.canvas.after(label);

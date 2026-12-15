@@ -10,7 +10,14 @@ import {
 } from "./navigation";
 import { Match } from "./match";
 import { matchDeck, PlayerCards, type UnitCard, type Movement } from "./cards";
-import { ArenaGrid, cellCenter, simToCell, type Side, type SimPos } from "../shared/grid";
+import {
+  ArenaGrid,
+  cellCenter,
+  isCellInside,
+  simToCell,
+  type Side,
+  type SimPos,
+} from "../shared/grid";
 import { construct, structureDistance, type Building, type Spell } from "./structures";
 import { secondsToTicks, SeededRandom, TICK_RATE, type GameCommand } from "./core";
 
@@ -20,6 +27,8 @@ export interface Unit extends Fighter {
   readonly member: number;
   readonly speed: number;
   readonly aggroRadius: number;
+  /** Радиус тела для столкновений (клеток). */
+  readonly radius: number;
   previous: SimPos;
 }
 
@@ -62,6 +71,25 @@ function chase(grid: BattleGrid, unit: MovingUnit, target: Unit): void {
     plan.points[plan.points.length - 1] = target.pos;
   advance(unit);
 }
+
+/** Направления для бойцов в одной точке: без Math.sin, одинаково на любой машине. */
+const SPREAD: readonly SimPos[] = [
+  { x: 1, y: 0 },
+  { x: 0.7071, y: 0.7071 },
+  { x: 0, y: 1 },
+  { x: -0.7071, y: 0.7071 },
+  { x: -1, y: 0 },
+  { x: -0.7071, y: -0.7071 },
+  { x: 0, y: -1 },
+  { x: 0.7071, y: -0.7071 },
+];
+/** Строй своры: бойцы появляются рядом, а не в одной точке. */
+const FORMATION: readonly SimPos[] = [
+  { x: -0.26, y: -0.26 },
+  { x: 0.26, y: -0.26 },
+  { x: -0.26, y: 0.26 },
+  { x: 0.26, y: 0.26 },
+];
 
 function advance(unit: MovingUnit): void {
   let remaining = unit.speed / TICK_RATE;
@@ -117,8 +145,11 @@ export class Simulation {
     return this.match.tick;
   }
 
-  private summon(card: UnitCard, side: Side, origin: SimPos): void {
+  private summon(card: UnitCard, side: Side, center: SimPos): void {
     for (let member = 0; member < card.count; member++) {
+      const shift = card.count > 1 ? FORMATION[member % FORMATION.length]! : { x: 0, y: 0 };
+      const spot = { x: center.x + shift.x, y: center.y + shift.y };
+      const origin = this.walkable(spot) ? spot : center;
       this.active.push({
         id: this.nextId++,
         side,
@@ -157,6 +188,7 @@ export class Simulation {
         if (card.type === "building")
           this.placed.push(construct(this.grid, card, this.nextId++, side, cell, this.tickNumber));
         else this.summon(card, side, cellCenter(cell, this.grid.cfg));
+        this.updateCrowd();
       }
     }
     for (const tower of this.defenses) if (tower.enabled) this.shoot(tower);
@@ -169,15 +201,96 @@ export class Simulation {
     }
     if (!this.match.result) {
       while (i < this.placed.length) this.shoot(this.placed[i++]!);
+      this.separate();
       this.endOfTick();
     }
     this.placed = this.placed.filter((b) => b.hp > 0);
     this.active = this.active.filter((unit) => unit.hp > 0);
+    this.updateCrowd();
     if (!this.match.result) {
       this.players.player.regenerate(this.match.doubleMana);
       this.players.enemy.regenerate(this.match.doubleMana);
     }
     this.match.finishTick(this.defenses);
+  }
+
+  private walkable(pos: SimPos) {
+    const cell = simToCell(pos, this.grid.cfg);
+    return !!cell && isCellInside(cell, this.grid.cfg) && this.grid.isWalkable(cell);
+  }
+
+  /**
+   * Бойцы не стоят друг в друге: пересекающиеся круги расталкиваются. Тяжёлый боец
+   * сдвигается меньше. Наземные толкают только наземных, летающие — летающих.
+   * Сдвиг в непроходимую клетку (река, башня, здание) отменяется.
+   */
+  private separate() {
+    const units = this.active;
+    for (let i = 0; i < units.length; i++) {
+      const a = units[i]!;
+      if (a.hp <= 0) continue;
+      for (let j = i + 1; j < units.length; j++) {
+        const b = units[j]!;
+        if (b.hp <= 0 || a.movement !== b.movement) continue;
+        const min = a.radius + b.radius;
+        let dx = b.pos.x - a.pos.x,
+          dy = b.pos.y - a.pos.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2);
+        if (d < 1e-6) {
+          const dir = SPREAD[(a.id + b.id) % SPREAD.length]!;
+          dx = dir.x;
+          dy = dir.y;
+        } else {
+          dx /= d;
+          dy /= d;
+        }
+        // Лобовое столкновение (вдоль линии): добавляем сдвиг вбок, чтобы бойцы
+        // обходили друг друга, а не толкали встречного через всю арену.
+        if (Math.abs(dy) > 0.7) {
+          const lateral = b.pos.x - a.pos.x;
+          const side = Math.abs(lateral) > 0.05 ? Math.sign(lateral) : (a.id + b.id) % 2 ? 1 : -1;
+          dx += side * 0.8 * Math.abs(dy);
+          const n = Math.sqrt(dx * dx + dy * dy);
+          dx /= n;
+          dy /= n;
+        }
+        // За тик убираем половину перекрытия: расхождение плавное, без рывков.
+        const push = (min - d) * 0.5;
+        const ma = a.radius * a.radius,
+          mb = b.radius * b.radius;
+        this.nudge(a, -dx * push * (mb / (ma + mb)), -dy * push * (mb / (ma + mb)));
+        this.nudge(b, dx * push * (ma / (ma + mb)), dy * push * (ma / (ma + mb)));
+      }
+    }
+  }
+
+  private nudge(unit: MovingUnit, dx: number, dy: number) {
+    const pos = { x: unit.pos.x + dx, y: unit.pos.y + dy };
+    if (unit.movement === "air" ? simToCell(pos, this.grid.cfg) : this.walkable(pos))
+      unit.pos = pos;
+  }
+
+  /** Клетки под наземными бойцами закрыты для новых карт. */
+  private updateCrowd() {
+    const cfg = this.grid.cfg;
+    const cells = new Set<number>();
+    for (const unit of this.active) {
+      if (unit.hp <= 0 || unit.movement !== "ground") continue;
+      const r = unit.radius * 0.7;
+      for (const [ox, oy] of [
+        [0, 0],
+        [-r, -r],
+        [r, -r],
+        [-r, r],
+        [r, r],
+      ] as const) {
+        const cell = simToCell({ x: unit.pos.x + ox, y: unit.pos.y + oy }, cfg);
+        if (cell) cells.add(cell.row * cfg.width + cell.col);
+      }
+    }
+    this.grid.setCrowd(cells);
   }
 
   private shoot(source: Fighter) {
@@ -282,6 +395,13 @@ export class Simulation {
     }
     if (!target) return;
     if (structureDistance(unit.pos, target) > range) {
+      // Соседи могли оттолкнуть бойца от цели после конца пути: подходим снова.
+      if (unit.plan.next >= unit.plan.points.length) {
+        let near = target.cells[0]!;
+        for (const c of target.cells)
+          if (distanceSquared(unit.pos, c) < distanceSquared(unit.pos, near)) near = c;
+        unit.plan.points.push(near);
+      }
       advance(unit);
       return;
     }
