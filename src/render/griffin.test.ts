@@ -20,10 +20,13 @@ it("грифон — 5 сеток с общей геометрией у гриф
 it("машет крыльями, а погибнув — падает на землю", () => {
   const g = new GriffinActor("enemy", 2.25);
   const wing = () => meshes(g)[1]!.parent!.rotation.z;
-  g.update(0.05, true, 0);
-  const first = wing();
-  g.update(0.1, true, 0);
-  expect(wing()).not.toBeCloseTo(first);
+  // Крыло за полсекунды проходит заметный размах (фаза взмаха случайная).
+  const angles: number[] = [];
+  for (let i = 0; i < 10; i++) {
+    g.update(0.05, true, 0);
+    angles.push(wing());
+  }
+  expect(Math.max(...angles) - Math.min(...angles)).toBeGreaterThan(0.2);
   g.die();
   for (let i = 0; i < 20; i++) g.updateDeath(0.05);
   let pose = g.body.children[0]!;

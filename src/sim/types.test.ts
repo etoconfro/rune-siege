@@ -4,7 +4,7 @@ import { Simulation } from "./units";
 import { cards } from "./cards";
 import { secondsToTicks, type GameCommand } from "./core";
 
-const battle = () => new Simulation(new ArenaGrid());
+const battle = () => new Simulation(new ArenaGrid(), undefined, { instantDeploy: true });
 function play(
   sim: Simulation,
   id: string,

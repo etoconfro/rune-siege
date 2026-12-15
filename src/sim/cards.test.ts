@@ -6,7 +6,7 @@ import type { GameCommand } from "./core";
 
 const grid = new ArenaGrid();
 function withOriginalHand() {
-  const sim = new Simulation(grid);
+  const sim = new Simulation(grid, undefined, { instantDeploy: true });
   for (const p of Object.values(sim.players)) p.hand.splice(0, 4, ...cards.slice(0, 4));
   return sim;
 }

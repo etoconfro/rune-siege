@@ -691,6 +691,10 @@ export class ArenaView {
         const actor = this.models.actor(unit.card.id, unit.side);
         pose.add(actor?.body ?? this.placeholder(unit));
         root.add(pose);
+        // У бойцов только мягкое пятно тени под ногами: чётко и не путается с соседями.
+        pose.traverse((node) => {
+          node.castShadow = false;
+        });
         root.rotation.y = unit.side === "player" ? Math.PI : 0;
         root.userData = { card: unit.card.id, side: unit.side };
         this.scene.add(root);
@@ -731,14 +735,7 @@ export class ArenaView {
         if (unit.member === 0 || unit.card.count === 1)
           this.onEvent?.({ type: "spawn", id: unit.card.id, side: unit.side, pos: at });
       }
-      if (unit.hp < pawn.hp) {
-        this.fx.damage(
-          pawn.root.position.clone().setY(pawn.root.position.y + 2),
-          pawn.hp - unit.hp,
-          now,
-        );
-        pawn.hitAt = now;
-      }
+      if (unit.hp < pawn.hp) pawn.hitAt = now;
       pawn.hp = unit.hp;
       const { root, actor } = pawn;
       const { previous, pos } = unit;
@@ -813,8 +810,24 @@ export class ArenaView {
         flash(pawn.flash, hit * 0.75);
         pawn.flashing = hit > 0;
       }
-      this.indicators.ring(root.position, unit.side, rat ? 0.4 : golem ? 1.1 : 0.78);
-      this.indicators.shadow(root.position, air ? 0.9 : rat ? 0.45 : golem ? 1.3 : 0.75, air);
+      const ring = rat ? 0.4 : golem ? 1.1 : 0.78;
+      this.indicators.ring(root.position, unit.side, ring);
+      // Тень под бойцом: в прыжке и падении она меньше, чем на земле.
+      const height = air ? 0 : root.position.y;
+      this.indicators.shadow(
+        root.position,
+        (air ? 0.85 : rat ? 0.5 : golem ? 1.35 : 0.8) / (1 + height * 0.35),
+        air,
+      );
+      // Время появления: кольцо на земле заполняется, пока боец готовится.
+      const left = unit.deployUntil - (this.tick + alpha);
+      if (left > 0 && unit.deployTicks > 0 && (unit.member === 0 || unit.card.count === 1))
+        this.indicators.timer(
+          root.position,
+          rat ? 1.25 : ring * 1.25,
+          1 - left / unit.deployTicks,
+          unit.side,
+        );
       // Полоска здоровья — только у раненых бойцов.
       if (unit.hp < unit.maxHp)
         this.indicators.health(
@@ -886,10 +899,7 @@ export class ArenaView {
       w = { hp, readyAt, hitAt: -1e9, shotAt: -1e9 };
       this.watched.set(key, w);
     }
-    if (hp < w.hp) {
-      this.fx.damage(top.clone().setY(top.y + 1.4), w.hp - hp, now, true);
-      w.hitAt = now;
-    }
+    if (hp < w.hp) w.hitAt = now;
     if (readyAt > w.readyAt) {
       w.shotAt = now;
       this.fx.muzzle(top, id === "rune-obelisk" ? 0xffd77a : 0xfff0c0);
@@ -933,6 +943,23 @@ export class ArenaView {
     const world = simToWorld(aim.pos, aim.height);
     const to = new THREE.Vector3(world.x, world.y, world.z);
     const knock = swing?.knock ?? 0;
+    if (id === "griffin") {
+      // Грифон бьёт издалека: из клюва вылетает сгусток ветра.
+      this.later(now + (swing ? swing.duration * swing.impact : 0), () => {
+        const t = performance.now();
+        const ahead = new THREE.Vector3(Math.sin(pawn.yaw), 0, Math.cos(pawn.yaw));
+        const from = root.position
+          .clone()
+          .addScaledVector(ahead, 0.7)
+          .setY(root.position.y + 0.9);
+        this.fx.projectile("orb", from, to, t, () => {
+          this.fx.sparks(to, 0xfffbe8, 8, 3.5);
+          this.onEvent?.({ type: "impact", id, pos: to });
+          this.strike(to, from, knock, unit.side, 60, performance.now());
+        });
+      });
+      return;
+    }
     if (id === "crossbowman") {
       const from = root.position.clone().setY(root.position.y + 1.5);
       this.fx.projectile("bolt", from, to, now, () => {
@@ -953,10 +980,7 @@ export class ArenaView {
         this.fx.dust(ground, 14, 1.5, 0xb8a68a);
         this.fx.shake(0.16);
       } else if (id === "rat-pack") this.fx.sparks(to, 0xff8a7a, 4, 2);
-      else if (id === "griffin") {
-        this.fx.sparks(to, 0xfffbe8, 8, 3.5);
-        this.fx.slash(to.clone(), pawn.yaw, t, 0.9, 0xfff8e0);
-      } else {
+      else {
         this.fx.sparks(to, 0xfff0b0, 9, 4);
         const ahead = new THREE.Vector3(Math.sin(pawn.yaw), 0, Math.cos(pawn.yaw)).multiplyScalar(
           0.45,
