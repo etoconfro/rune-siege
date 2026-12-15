@@ -9,7 +9,7 @@ import {
   type Route,
 } from "./navigation";
 import { Match } from "./match";
-import { matchDeck, PlayerCards, type UnitCard, type Movement } from "./cards";
+import { matchDeck, PlayerCards, type Card, type UnitCard, type Movement } from "./cards";
 import {
   ArenaGrid,
   cellCenter,
@@ -225,11 +225,20 @@ export class Simulation {
 
   tick(commands: readonly GameCommand[] = []): void {
     if (this.match.result) return;
-    for (const { tick, side, pos, handIndex } of commands) {
+    for (const command of commands) {
+      const { tick, side, handIndex } = command;
+      let pos = command.pos;
       if (tick !== this.tickNumber) continue;
       const player = this.players[side];
       const selected = player.hand[handIndex];
-      if (!selected || !this.grid.canPlay(selected, pos, side)) continue;
+      if (!selected) continue;
+      // Карта встаёт всегда: если место нельзя (башня, река, чужая половина),
+      // берём ближайшую разрешённую клетку.
+      if (!this.grid.canPlay(selected, pos, side)) {
+        const near = this.nearestPlayable(selected, pos, side);
+        if (!near) continue;
+        pos = near;
+      }
       const card = player.play(handIndex);
       if (!card) continue;
       if (card.type === "spell") {
@@ -270,6 +279,24 @@ export class Simulation {
       this.players.enemy.regenerate(this.match.doubleMana);
     }
     this.match.finishTick(this.defenses);
+  }
+
+  /** Центр ближайшей клетки, куда карту можно сыграть. Перебор по порядку — без случайностей. */
+  private nearestPlayable(card: Card, pos: SimPos, side: Side): SimPos | null {
+    if (card.type === "spell") return null;
+    const cfg = this.grid.cfg;
+    let best: SimPos | null = null;
+    let bestDistance = Infinity;
+    for (let row = 0; row < cfg.height; row++)
+      for (let col = 0; col < cfg.width; col++) {
+        const center = cellCenter({ col, row }, cfg);
+        const d = distanceSquared(center, pos);
+        if (d < bestDistance && this.grid.canPlay(card, center, side)) {
+          bestDistance = d;
+          best = center;
+        }
+      }
+    return best;
   }
 
   private walkable(pos: SimPos) {

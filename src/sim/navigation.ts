@@ -74,7 +74,9 @@ export class BattleGrid extends ArenaGrid {
     side: Side,
     openedLanes: ReadonlySet<Lane> = this.opened[side],
   ): boolean {
-    return super.canPlaceUnit(cell, side, openedLanes) && !this.crowded(cell);
+    // Бойца можно поставить и на своих бойцов: они расступятся (см. separate в units.ts).
+    // Занятость толпой мешает только зданиям.
+    return super.canPlaceUnit(cell, side, openedLanes);
   }
 
   override placementCells(

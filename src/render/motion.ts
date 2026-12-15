@@ -43,7 +43,7 @@ export function knockback(t: number) {
   return t < 0.18 ? Math.sin((t / 0.18) * (Math.PI / 2)) : (1 - (t - 0.18) / 0.82) ** 2;
 }
 
-export const DROP_MS = 240;
+export const DROP_MS = 170;
 export const LAND_MS = 260;
 
 /**

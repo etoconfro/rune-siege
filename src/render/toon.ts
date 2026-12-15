@@ -102,7 +102,9 @@ export function outlineMaterialFor() {
 
 /**
  * Добавляет обводку ко всем сеткам модели и ободок к их материалам.
- * Двусторонние тонкие детали (крылья, флаги) обводку не получают: у них нет «изнанки».
+ * Тонкие плоские детали (крылья грифона) помечены `userData.noOutline`: у них нет «изнанки».
+ * Прозрачные тоже пропускаем. Двусторонние материалы обводим: у стража и арбалетчика
+ * такие, хотя модели замкнутые.
  */
 export function toonify(root: THREE.Object3D) {
   const meshes: THREE.Mesh[] = [];
@@ -114,7 +116,7 @@ export function toonify(root: THREE.Object3D) {
     mesh.userData.toon = true;
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const m of materials) addRim(m);
-    if (materials.some((m) => m.side !== THREE.FrontSide || m.transparent)) continue;
+    if (mesh.userData.noOutline || materials.some((m) => m.transparent)) continue;
     if (!mesh.geometry.getAttribute("normal")) continue;
     const geometry = outlineGeometry(mesh.geometry);
     let shell: THREE.Mesh;

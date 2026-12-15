@@ -1129,60 +1129,248 @@ body.hurry #time {
   }
 }
 
-/* ---------- Характеристики выбранной карты ---------- */
-.card-stats {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  left: 50%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 12px;
-  border: 1.5px solid var(--gold-lo);
+/* ==========================================================================
+   Облик в духе жанра (декабрь 2026): мультяшные рамки, толстые обводки букв,
+   выпуклые кнопки. Правила ниже переопределяют базовые выше.
+   ========================================================================== */
+
+/* Крупные надписи — с тёмной обводкой и тенью, как на игровых плашках. */
+#time,
+.badge,
+#amount,
+.card b,
+.tower-hp {
+  -webkit-text-stroke: 3px #1a0f06;
+  paint-order: stroke fill;
+}
+#time {
+  font-size: 25px;
+  color: #fff6d8;
+  text-shadow: 0 3px 0 #1a0f06;
+}
+.clock {
+  border: 3px solid #1a0f06;
+  box-shadow:
+    inset 0 0 0 2px var(--gold-lo),
+    inset 0 3px 0 rgb(255 230 160 / 0.3),
+    0 4px 0 #0d0703,
+    0 6px 12px rgb(0 0 0 / 0.5);
+}
+.badge {
+  border: 3px solid #1a0f06;
+  text-shadow: 0 2px 0 #1a0f06;
+  box-shadow:
+    inset 0 3px 0 rgb(255 255 255 / 0.35),
+    inset 0 -4px 0 rgb(0 0 0 / 0.28),
+    0 3px 0 #0d0703;
+}
+.toggle {
+  border: 2.5px solid #1a0f06;
+  box-shadow:
+    inset 0 0 0 1.5px var(--gold-lo),
+    inset 0 2px 0 rgb(255 230 160 / 0.3),
+    0 3px 0 #0d0703;
+}
+.toggle:active {
+  transform: translateY(2px) scale(0.95);
+}
+
+/* Нижний лоток: тёмный камень с золотой кромкой. */
+footer {
+  border-top: 3px solid #1a0f06;
+  background:
+    linear-gradient(180deg, rgb(255 220 150 / 0.1), transparent 22%),
+    radial-gradient(120% 90% at 50% 0%, #3a2a3f, #1d1420 60%, #120c14);
+  box-shadow:
+    inset 0 2px 0 var(--gold-lo),
+    inset 0 4px 0 rgb(255 230 160 / 0.2),
+    0 -6px 18px rgb(0 0 0 / 0.5);
+}
+
+/* Мана: толстая полоса с бликом, самоцвет крупнее. */
+.gem {
+  width: 44px;
+  height: 44px;
+  margin-right: -12px;
+  border: 3px solid #1a0f06;
+  box-shadow:
+    inset 0 0 0 2px var(--gold),
+    0 0 14px rgb(199 125 255 / 0.65),
+    0 3px 0 #0d0703;
+}
+#amount {
+  font-size: 21px;
+}
+.bar {
+  height: 24px;
+  border: 3px solid #1a0f06;
+  border-left: 0;
+  border-radius: 0 13px 13px 0;
+  box-shadow:
+    inset 0 3px 5px rgb(0 0 0 / 0.7),
+    0 2px 0 #0d0703;
+}
+.bar .fill {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.55), rgb(255 255 255 / 0.1) 40%, transparent 55%),
+    linear-gradient(90deg, var(--mana-lo), var(--mana) 70%, #f0d0ff);
+}
+
+/* Карты: только картинка в толстой рамке, стоимость — самоцвет внизу по центру. */
+.card {
+  height: clamp(96px, 15dvh, 138px);
+  margin-bottom: 10px;
+  border: 3px solid #1a0f06;
   border-radius: 12px;
-  background: linear-gradient(180deg, rgb(52 34 20 / 0.94), rgb(26 16 9 / 0.94));
-  box-shadow: 0 6px 16px rgb(0 0 0 / 0.45);
-  color: #fff3da;
-  font: 700 13px/1.1 var(--ui);
-  white-space: nowrap;
-  pointer-events: none;
-  opacity: 0;
-  transform: translate(-50%, 6px) scale(0.96);
-  transition:
-    opacity 0.1s,
-    transform 0.12s cubic-bezier(0.3, 1.5, 0.5, 1);
+  box-shadow:
+    inset 0 2px 0 rgb(255 255 255 / 0.55),
+    inset 0 -3px 0 rgb(0 0 0 / 0.3),
+    0 4px 0 #0d0703,
+    0 7px 12px rgb(0 0 0 / 0.5);
 }
-.card-stats.show {
-  opacity: 1;
-  transform: translate(-50%, 0) scale(1);
+.card .pic {
+  inset: 4px;
+  border-radius: 7px;
+  background-position: center 22%;
+  box-shadow:
+    inset 0 0 0 2px rgb(0 0 0 / 0.55),
+    inset 0 -10px 14px rgb(0 0 0 / 0.35);
 }
-.card-stats b {
-  color: var(--gold-hi);
-  font: 700 14px var(--serif);
+/* Глянец сверху вместо затемнения под названием. */
+.card .pic::after {
+  background:
+    linear-gradient(170deg, rgb(255 255 255 / 0.32), rgb(255 255 255 / 0.06) 32%, transparent 45%),
+    linear-gradient(transparent 70%, rgb(10 6 4 / 0.45));
 }
-.card-stats span {
+.card.ready .pic::after {
+  background:
+    linear-gradient(170deg, rgb(255 255 255 / 0.32), rgb(255 255 255 / 0.06) 32%, transparent 45%),
+    linear-gradient(120deg, transparent 30%, rgb(255 255 255 / 0.6) 45%, transparent 60%) -120px 0 /
+      200% 100% no-repeat;
+}
+.card.art span {
+  display: none;
+}
+.card b {
+  left: 50%;
+  top: auto;
+  bottom: -13px;
+  width: 1.95em;
+  height: 1.95em;
+  border-radius: 7px;
+  transform: translateX(-50%) rotate(45deg);
+  border: 2.5px solid #1a0f06;
+  box-shadow:
+    inset 0 0 0 1.5px var(--gold),
+    0 2px 0 #0d0703;
+  font-size: clamp(13px, 3.3vw, 16px);
+  line-height: 1;
+}
+/* Цифра стоит прямо, хотя самоцвет повёрнут. */
+.card b {
+  color: transparent;
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+.card b::before {
+  content: attr(data-cost);
+  position: absolute;
+  inset: 0;
   display: grid;
-  grid-template-columns: auto auto;
-  column-gap: 4px;
-  align-items: center;
+  place-items: center;
+  transform: rotate(-45deg);
+  color: white;
+  font: 900 clamp(13px, 3.3vw, 16px)/1 var(--ui);
+  -webkit-text-stroke: 3px #2a0a40;
+  paint-order: stroke fill;
 }
-.card-stats i {
-  grid-row: span 2;
-  font-style: normal;
-  font-size: 15px;
+.card::after {
+  left: 4px;
+  right: 4px;
+  top: 4px;
+  height: calc((100% - 8px) * var(--need, 0));
+  border-radius: 7px 7px 0 0;
 }
-.card-stats small {
-  grid-column: 2;
-  font: 600 9.5px var(--ui);
-  color: var(--muted);
+.card.selected,
+.card.selected:hover {
+  box-shadow:
+    0 0 0 3px #fff3c4,
+    0 0 24px 7px rgb(255 214 110 / 0.9),
+    0 10px 16px rgb(0 0 0 / 0.5);
 }
-@media (max-width: 520px) {
-  .card-stats {
-    gap: 7px;
-    padding: 6px 9px;
-    font-size: 12px;
+#next {
+  height: clamp(66px, 10.5dvh, 96px);
+  border-width: 2.5px;
+}
+#next b {
+  bottom: -11px;
+  font-size: 12px;
+}
+#next b::before {
+  font-size: 12px;
+}
+.dive {
+  height: 124px;
+}
+@media (max-width: 600px) {
+  .card b {
+    left: 50%;
+    top: auto;
   }
-  .card-stats b {
-    display: none;
+}
+@media (max-height: 500px) {
+  .card {
+    height: 70px;
+    margin-bottom: 8px;
+  }
+}
+
+/* Широкий экран (ноутбук, монитор): рука с картами сбоку, поле на всю высоту окна. */
+@media (min-aspect-ratio: 3/2) and (min-width: 1000px) and (min-height: 600px) {
+  body {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  #scene,
+  .vignette {
+    grid-row: 2;
+  }
+  footer {
+    grid-row: 2;
+    grid-column: 1;
+    align-self: end;
+    justify-self: end;
+    width: min(330px, 24vw);
+    margin: 0 18px 18px 0;
+    padding: 4px 14px 14px;
+    border: 3px solid #1a0f06;
+    border-radius: 18px;
+  }
+  #cell-info {
+    height: auto;
+    min-height: 20px;
+    padding: 4px 0 2px;
+  }
+  .row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  #hand {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 12px;
+  }
+  .card {
+    height: clamp(120px, 19dvh, 160px);
+  }
+  aside {
+    width: auto;
+    flex-direction: row;
+    justify-content: center;
+    gap: 10px;
+  }
+  #next {
+    width: 64px;
+    height: 80px;
   }
 }

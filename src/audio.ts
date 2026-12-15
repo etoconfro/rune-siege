@@ -8,6 +8,12 @@ export type SoundName =
   | "pick"
   | "place"
   | "spawn"
+  | "spawn-guard"
+  | "spawn-crossbow"
+  | "spawn-golem"
+  | "spawn-rats"
+  | "spawn-griffin"
+  | "spawn-obelisk"
   | "sword"
   | "bite"
   | "crossbow"
@@ -309,6 +315,12 @@ export class GameAudio {
     pick: 0.06,
     place: 0.2,
     spawn: 0.35,
+    "spawn-guard": 0.5,
+    "spawn-crossbow": 0.45,
+    "spawn-golem": 0.9,
+    "spawn-rats": 0.5,
+    "spawn-griffin": 0.6,
+    "spawn-obelisk": 1,
     sword: 0.25,
     bite: 0.08,
     crossbow: 0.3,
@@ -347,6 +359,77 @@ export class GameAudio {
         this.hiss(0.28, 0.12, t, "bandpass", 300, 1900, 1.5, this.sfx, 0.08);
         this.tone("sine", 130, 55, 0.16, 0.25, t + 0.22);
         this.hiss(0.12, 0.1, t + 0.22, "lowpass", 700, 200);
+        break;
+      // Свой звук появления у каждого бойца: его узнаёшь, не глядя на поле.
+      case "spawn-guard": {
+        // Лязг доспеха и короткий призыв рожка (квинта вверх).
+        const soft = this.soft!;
+        this.hiss(0.09, 0.1, t, "bandpass", 1300, 900, 3, soft);
+        this.tone("triangle", 660, 650, 0.1, 0.05, t, soft);
+        for (const [i, m] of [55, 62].entries()) {
+          this.tone(
+            "sawtooth",
+            midiHz(m),
+            midiHz(m),
+            0.16 + i * 0.1,
+            0.045,
+            t + 0.08 + i * 0.13,
+            soft,
+            0.02,
+          );
+          this.tone(
+            "triangle",
+            midiHz(m + 12),
+            midiHz(m + 12),
+            0.16 + i * 0.1,
+            0.03,
+            t + 0.08 + i * 0.13,
+            soft,
+            0.02,
+          );
+        }
+        break;
+      }
+      case "spawn-crossbow":
+        // Два щелчка ворота и натянутая тетива.
+        for (const d of [0, 0.09])
+          this.hiss(0.025, 0.12, t + d, "bandpass", 1600, 1400, 4, this.soft!);
+        this.pluck(45, 0.25, t + 0.2, this.soft!, 0.4);
+        break;
+      case "spawn-golem":
+        // Камни скрежещут, земля гудит, тяжёлый удар.
+        this.hiss(0.6, 0.22, t, "lowpass", 300, 120, 1, this.sfx, 0.15);
+        this.hiss(0.35, 0.08, t + 0.05, "bandpass", 500, 260, 3, this.soft!, 0.05);
+        this.tone("sine", 70, 38, 0.55, 0.45, t + 0.3);
+        this.tone("sine", 47, 30, 0.6, 0.25, t + 0.3);
+        break;
+      case "spawn-rats":
+        // Писк вразнобой и шорох лапок.
+        for (let i = 0; i < 4; i++) {
+          const f = rand(1100, 1500);
+          this.tone(
+            "sine",
+            f,
+            f * rand(1.25, 1.45),
+            0.06,
+            0.035,
+            t + i * 0.07 + rand(0, 0.03),
+            this.soft!,
+          );
+        }
+        this.hiss(0.35, 0.05, t, "bandpass", 1800, 1200, 2, this.soft!, 0.05);
+        break;
+      case "spawn-griffin":
+        // Два мощных взмаха и короткий клёкот.
+        for (const d of [0, 0.2])
+          this.hiss(0.16, 0.16, t + d, "bandpass", 250, 700, 1, this.soft!, 0.05);
+        this.tone("sine", 820, 1150, 0.08, 0.04, t + 0.38, this.soft!);
+        this.tone("sine", 1150, 900, 0.1, 0.035, t + 0.46, this.soft!);
+        break;
+      case "spawn-obelisk":
+        // Каменный гул и перезвон рун снизу вверх.
+        this.tone("sine", 98, 98, 0.9, 0.12, t, this.sfx, 0.2);
+        [74, 79, 83, 86].forEach((m, i) => this.bell(midiHz(m), 0.035, t + 0.1 + i * 0.08));
         break;
       case "sword": {
         // Свист замаха и глухой удар; металл — едва слышно.

@@ -7,13 +7,12 @@ import { TICK_RATE, type GameCommand } from "./sim/core";
 import { ArenaView } from "./render/arenaView";
 import { ArenaGrid, worldToSim } from "./shared/grid";
 import { Bot, botState } from "./ai/bot";
-import { cardArt, cardStats, mountHand } from "./hand";
+import { cardArt, mountHand } from "./hand";
 
 declare const __APP_VERSION__: string;
 
 const time = document.getElementById("time")!;
 const info = document.getElementById("cell-info")!;
-const stats = document.getElementById("card-stats")!;
 document.getElementById("version")!.textContent = `v${__APP_VERSION__}`;
 
 const SPEAKER =
@@ -212,11 +211,20 @@ try {
     flight.onfinish = land;
     setTimeout(land, 1600);
   };
+  const spawnSounds: Record<string, SoundName> = {
+    "rune-guard": "spawn-guard",
+    crossbowman: "spawn-crossbow",
+    "stone-golem": "spawn-golem",
+    "rat-pack": "spawn-rats",
+    griffin: "spawn-griffin",
+    "rune-obelisk": "spawn-obelisk",
+  };
   view.onEvent = (event) => {
     switch (event.type) {
       case "spawn":
         if (event.side === "enemy") showEnemyCard(event.id);
-        return audio.play("spawn");
+        audio.play("spawn");
+        return spawnSounds[event.id] && audio.play(spawnSounds[event.id]!);
       case "attack": {
         const sound = attackSounds[event.id];
         return sound && audio.play(sound);
@@ -246,14 +254,7 @@ try {
     (card) => {
       if (card && !dragging) audio.play("pick");
       dragging = card;
-      // Пока карта выбрана, над рукой видно, на что она способна.
-      stats.classList.toggle("show", !!card);
-      if (card)
-        stats.innerHTML =
-          `<b>${card.name}</b>` +
-          cardStats(card)
-            .map((s) => `<span><i>${s.icon}</i>${s.value}<small>${s.label}</small></span>`)
-            .join("");
+      if (card) info.textContent = `${card.name} — коснитесь поля или перетащите карту`;
       if (!card) {
         info.textContent = "Перетащите карту на поле или коснитесь карты, затем поля";
         document.body.classList.remove("over-arena");
@@ -300,7 +301,7 @@ try {
         ? "Ведите на поле"
         : valid
           ? "Отпустите или коснитесь — боец встанет здесь"
-          : "Сюда нельзя — карта встанет у края зоны";
+          : "Сюда нельзя — карта встанет в ближайшую клетку";
   });
 
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());

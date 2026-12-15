@@ -27,7 +27,7 @@ interface UnitModel {
 const units: Record<string, UnitModel> = {
   "stone-golem": {
     file: "stone-golem",
-    height: 3.55,
+    height: 2.9,
     idle: "CharacterArmature|Idle",
     walk: "CharacterArmature|Walk",
     walkSpeed: 0.75,
@@ -36,7 +36,7 @@ const units: Record<string, UnitModel> = {
   },
   "rune-guard": {
     file: "knight",
-    height: 2.76,
+    height: 2.25,
     idle: "Idle",
     walk: "Walking_A",
     walkSpeed: 1,
@@ -45,7 +45,7 @@ const units: Record<string, UnitModel> = {
   },
   crossbowman: {
     file: "rogue_hooded",
-    height: 2.43,
+    height: 2.15,
     idle: "2H_Ranged_Aiming",
     walk: "Walking_A",
     walkSpeed: 1,
@@ -54,7 +54,7 @@ const units: Record<string, UnitModel> = {
   },
   "rat-pack": {
     file: "rat",
-    height: 0.68,
+    height: 0.95,
     idle: "RatArmature|Rat_Idle",
     walk: "RatArmature|Rat_Run",
     walkSpeed: 1.8,

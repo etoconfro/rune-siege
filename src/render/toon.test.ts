@@ -12,17 +12,20 @@ it("обводка куба не рвётся: нормали в углу сгл
   expect(outlineGeometry(box)).toBe(outlineGeometry(box));
 });
 
-it("обводит обычные сетки и пропускает двусторонние", () => {
+it("обводит и двусторонние сетки, но не помеченные тонкие детали", () => {
   const root = new THREE.Group();
   const solid = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial());
-  const wing = new THREE.Mesh(
-    new THREE.PlaneGeometry(),
+  const knight = new THREE.Mesh(
+    new THREE.BoxGeometry(),
     new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }),
   );
-  root.add(solid, wing);
+  const wing = new THREE.Mesh(new THREE.PlaneGeometry(), new THREE.MeshLambertMaterial());
+  wing.userData.noOutline = true;
+  root.add(solid, knight, wing);
   toonify(root);
   toonify(root);
   expect(solid.children).toHaveLength(1);
+  expect(knight.children).toHaveLength(1);
   expect(wing.children).toHaveLength(0);
   expect((solid.material as THREE.Material).userData.rim).toBeGreaterThan(0);
 });
