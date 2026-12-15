@@ -1,10 +1,12 @@
 import { attack, createTower, nearestEnemy, type Fighter, type Tower } from "./combat";
 import { BattleGrid, distanceSquared, path, route, type Route } from "./navigation";
-import stats from "../data/test-unit.json";
+import { cards, PlayerCards, type Card } from "./cards";
 import { ArenaGrid, cellCenter, simToCell, type Side, type SimPos } from "../shared/grid";
-import { TICK_RATE, type GameCommand } from "./core";
+import { SeededRandom, TICK_RATE, type GameCommand } from "./core";
 
 export interface Unit extends Fighter {
+  readonly card: Card;
+  readonly member: number;
   readonly speed: number;
   readonly aggroRadius: number;
   previous: SimPos;
@@ -57,10 +59,10 @@ export class Simulation {
   private nextId = 1;
   readonly grid: BattleGrid;
   private readonly defenses: Tower[];
-  constructor(
-    grid: ArenaGrid,
-    private readonly unitStats: Record<Side, typeof stats> = { player: stats, enemy: stats },
-  ) {
+  readonly players: Record<Side, PlayerCards>;
+  constructor(grid: ArenaGrid, seed = 36) {
+    const random = new SeededRandom(seed);
+    this.players = { player: new PlayerCards(random), enemy: new PlayerCards(random) };
     this.grid = new BattleGrid(grid.cfg);
     this.defenses = this.grid.towers.map((slot) => createTower(slot, this.nextId++, grid.cfg));
   }
@@ -76,24 +78,41 @@ export class Simulation {
     return this.currentTick;
   }
 
-  tick(commands: readonly GameCommand[] = []): void {
-    for (const command of commands) {
-      // До появления колоды слот 0 призывает тестового юнита.
-      if (command.tick !== this.currentTick || command.handIndex !== 0) continue;
-      const { side, pos } = command;
-      const cell = simToCell(pos, this.grid.cfg);
-      if (!cell || !this.grid.canPlaceUnit(cell, side)) continue;
-      const origin = cellCenter(cell, this.grid.cfg);
+  // Только для ручной проверки противника на технической странице.
+  spawnDebugGuard(pos: SimPos): void {
+    const cell = simToCell(pos, this.grid.cfg);
+    if (cell && this.grid.canPlaceUnit(cell, "enemy"))
+      this.summon(
+        cards.find((card) => card.id === "rune-guard")!,
+        "enemy",
+        cellCenter(cell, this.grid.cfg),
+      );
+  }
+
+  private summon(card: Card, side: Side, origin: SimPos): void {
+    for (let member = 0; member < card.count; member++) {
       this.active.push({
         id: this.nextId++,
         side,
-        ...this.unitStats[side],
-        maxHp: this.unitStats[side].hp,
+        card,
+        member,
+        ...card.unit,
+        maxHp: card.unit.hp,
         readyAt: 0,
         pos: origin,
         previous: origin,
         plan: route(this.grid, origin, side),
       });
+    }
+  }
+
+  tick(commands: readonly GameCommand[] = []): void {
+    for (const { tick, side, pos, handIndex } of commands) {
+      if (tick !== this.currentTick) continue;
+      const cell = simToCell(pos, this.grid.cfg);
+      if (!cell || !this.grid.canPlaceUnit(cell, side)) continue;
+      const card = this.players[side].play(handIndex);
+      if (card) this.summon(card, side, cellCenter(cell, this.grid.cfg));
     }
     // Башни получили первые ID. Урон применяется сразу, погибшие пропускают ход.
     for (const tower of this.defenses) {
@@ -104,11 +123,13 @@ export class Simulation {
     for (const unit of this.active) if (unit.hp > 0) this.act(unit);
     this.active = this.active.filter((unit) => unit.hp > 0);
     this.currentTick++;
+    this.players.player.regenerate(this.currentTick);
+    this.players.enemy.regenerate(this.currentTick);
   }
 
   private act(unit: MovingUnit): void {
     unit.previous = unit.pos;
-    const enemy = nearestEnemy(unit, this.active, unit.aggroRadius);
+    const enemy = unit.card.target === "any" && nearestEnemy(unit, this.active, unit.aggroRadius);
     const range = unit.attackRadius ** 2;
     if (enemy) {
       if (distanceSquared(unit.pos, enemy.pos) <= range) attack(unit, enemy, this.currentTick);

@@ -1,62 +1,199 @@
 * {
   box-sizing: border-box;
 }
-
-html,
 body {
   margin: 0;
-  height: 100%;
-  overflow: hidden;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   background: #1b1f2a;
   color: #f2efe6;
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
+  font: 13px system-ui;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
 }
-
+header,
+.row,
+.mana,
+#hand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header {
+  padding: 8px 14px;
+  background: #131722;
+  color: #b6bed0;
+}
+h1 {
+  font: bold 17px Georgia;
+  letter-spacing: 0.1em;
+  margin: 0;
+  color: #ffe2a5;
+}
+label {
+  margin-left: auto;
+  white-space: nowrap;
+}
+input {
+  vertical-align: middle;
+  accent-color: #b6f06b;
+}
 #scene {
   display: block;
-  width: 100vw;
-  height: 100vh;
+  width: 100%;
+  height: 100%;
   touch-action: none;
 }
-
-.hud {
-  position: fixed;
-  top: 12px;
-  left: 12px;
-  max-width: 260px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: rgba(16, 19, 28, 0.82);
-  backdrop-filter: blur(6px);
-  font-size: 13px;
-  line-height: 1.45;
+footer {
+  width: min(100%, 560px);
+  margin: auto;
+  padding: 0 8px max(10px, env(safe-area-inset-bottom));
 }
-
-.hud h1 {
-  margin: 0 0 2px;
-  font-size: 18px;
-  letter-spacing: 0.08em;
-}
-
-.meta {
-  opacity: 0.7;
-  margin-bottom: 8px;
-}
-
-.toggle {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-bottom: 8px;
-  cursor: pointer;
-}
-
-.cell-info {
-  font-family: ui-monospace, Menlo, monospace;
-  white-space: pre;
+#cell-info {
   font-size: 12px;
+  text-align: center;
+  color: #b7c2d7;
+  height: 18px;
+}
+.mana {
+  margin: 4px 0 8px;
+  color: #dec4ff;
+  font-variant-numeric: tabular-nums;
+}
+meter {
+  flex: 1;
+  height: 17px;
+  accent-color: #ba83ff;
+}
+meter::-webkit-meter-bar {
+  background: #34374e;
+  border: none;
+}
+meter::-webkit-meter-optimum-value {
+  background: linear-gradient(90deg, #9252ee, #d1a0ff);
+}
+#hand {
+  flex: 1;
+  min-width: 0;
+}
+.card {
+  position: relative;
+  display: grid;
+  place-items: center;
+  grid-template-rows: 1fr 2.4em;
+  flex: 1;
+  min-width: 0;
+  height: clamp(82px, 13dvh, 112px);
+  padding: 4px 2px 7px;
+  background: linear-gradient(#334964, #202b42);
+  border: 1px solid #7795b9;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 0 0 3px #182237,
+    0 3px #0e1420;
+  color: white;
+  font: 600 clamp(10px, 2.8vw, 14px)/1.15 system-ui;
+  text-align: center;
+  touch-action: none;
+  cursor: grab;
+  -webkit-touch-callout: none;
+}
+.card[data-id="stone-golem"] {
+  background: linear-gradient(#59656e, #262d3b);
+}
+.card[data-id="rat-pack"] {
+  background: linear-gradient(#38655b, #1c343a);
+}
+.card[data-id="crossbowman"] {
+  background: linear-gradient(#855136, #402631);
+}
+.card svg {
+  width: clamp(26px, 5dvh, 42px);
+  stroke: #ffe6ad;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  fill: none;
+}
+.card b {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  background: #7544bf;
+  border: 1px solid #c6a4ff;
+  border-radius: 50%;
+  width: 1.6em;
+  line-height: 1.5;
+}
+.card:disabled {
+  filter: grayscale(1);
+  opacity: 0.55;
+  cursor: default;
+}
+.held {
+  opacity: 0.48;
+}
+.ghost {
+  position: fixed;
+  width: 90px;
+  transform: translate(-50%, -112%);
+  pointer-events: none;
+  opacity: 0.85;
+  border-color: #ffe6ad;
+}
+aside {
+  width: 16%;
+  text-align: center;
+  color: #bec8de;
+}
+#next {
+  height: clamp(62px, 10dvh, 86px);
+  font-size: clamp(9px, 2.1vw, 12px);
+  cursor: default;
+  margin-top: 3px;
+}
+#next svg {
+  width: 22px;
+}
+@media (max-width: 600px) {
+  #status {
+    display: none;
+  }
+  .row,
+  #hand {
+    gap: 4px;
+  }
+  .card b {
+    top: 2px;
+    left: 2px;
+  }
+  .card svg {
+    margin-top: 6px;
+  }
+  aside {
+    width: 18%;
+  }
+}
+@media (max-height: 500px) {
+  header {
+    display: none;
+  }
+  footer {
+    padding-bottom: 4px;
+  }
+  .mana {
+    margin: 0 0 3px;
+  }
+  .card {
+    height: 66px;
+    font-size: 10px;
+  }
+  #next {
+    height: 50px;
+  }
+  #cell-info {
+    display: none;
+  }
 }

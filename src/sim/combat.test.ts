@@ -1,11 +1,23 @@
 import { expect, it } from "vitest";
-import stats from "../data/test-unit.json";
+import { cards } from "./cards";
 import { ArenaGrid, cellCenter, rectCells, simToCell, type Side } from "../shared/grid";
 import { type GameCommand } from "./core";
 import { Simulation } from "./units";
 import { distanceSquared } from "./navigation";
 
 const grid = new ArenaGrid();
+const guard = cards.find((c) => c.id === "rune-guard")!;
+const stats = guard.unit;
+// Изолируем боевые сценарии от перемешивания и стоимости карт.
+function battle(arena: ArenaGrid, units = { player: stats, enemy: stats }) {
+  const sim = new Simulation(arena);
+  for (const side of ["player", "enemy"] as const) {
+    const card = { ...guard, cost: 0, unit: units[side] };
+    sim.players[side].hand.fill(card);
+    sim.players[side].deck.fill(card);
+  }
+  return sim;
+}
 function spawn(side: Side, col = 3, tick = 0): GameCommand {
   return {
     type: "play_card",
@@ -21,7 +33,7 @@ function until(sim: Simulation, done: () => boolean) {
 }
 
 it("после первого удара выдерживает ровно cooldownTicks между ударами", () => {
-  const sim = new Simulation(grid);
+  const sim = battle(grid);
   sim.tick([spawn("player"), spawn("enemy")]);
   const [player, enemy] = sim.units;
   until(sim, () => enemy!.hp < enemy!.maxHp);
@@ -33,7 +45,7 @@ it("после первого удара выдерживает ровно coold
 });
 
 it("сильнейший побеждает, погибший исчезает и его ID не выдаётся повторно", () => {
-  const sim = new Simulation(grid, { player: { ...stats, damage: stats.hp }, enemy: stats });
+  const sim = battle(grid, { player: { ...stats, damage: stats.hp }, enemy: stats });
   sim.tick([spawn("player"), spawn("enemy")]);
   const [winner, loser] = sim.units;
   until(sim, () => sim.units.length === 1);
@@ -48,7 +60,7 @@ it("сильнейший побеждает, погибший исчезает �
 
 it("при равных расстояниях атакует меньший ID, погибший не отвечает в том же тике", () => {
   const lethal = { ...stats, attackRadius: 3, damage: stats.hp };
-  const sim = new Simulation(grid, { player: lethal, enemy: lethal });
+  const sim = battle(grid, { player: lethal, enemy: lethal });
   sim.tick([spawn("player"), spawn("enemy"), spawn("enemy")]);
   expect(sim.units.map((u) => u.side)).toEqual(["enemy"]);
   expect(sim.units[0]!.id).toBe(sim.towers.length + 3);
@@ -56,11 +68,11 @@ it("при равных расстояниях атакует меньший ID,
 
 it("выбирает ближайшего врага и не заходит в воду при погоне", () => {
   const ranged = { ...stats, attackRadius: 3.5 };
-  const sim = new Simulation(grid, { player: ranged, enemy: stats });
+  const sim = battle(grid, { player: ranged, enemy: stats });
   sim.tick([spawn("player"), spawn("enemy", 4), spawn("enemy", 3)]);
   expect(sim.units[1]!.hp).toBe(stats.hp);
   expect(sim.units[2]!.hp).toBe(stats.hp - stats.damage);
-  const chase = new Simulation(grid);
+  const chase = battle(grid);
   chase.tick([spawn("player", 1), spawn("enemy", 1)]);
   until(chase, () => chase.units.some((u) => u.hp < stats.hp));
   for (const u of chase.units) expect(grid.isWalkable(simToCell(u.pos)!)).toBe(true);
@@ -69,7 +81,7 @@ it("выбирает ближайшего врага и не заходит в �
 it("сворачивает с маршрута на границе агро, игнорирует цель чуть дальше", () => {
   const stationary = { ...stats, speed: 0 };
   function run(aggroRadius: number) {
-    const sim = new Simulation(grid, { player: { ...stats, aggroRadius }, enemy: stationary });
+    const sim = battle(grid, { player: { ...stats, aggroRadius }, enemy: stationary });
     sim.tick([spawn("player", 3), spawn("enemy", 5)]);
     for (let i = 1; i < 25; i++) sim.tick();
     return sim.units[0]!.pos;
@@ -81,7 +93,7 @@ it("сворачивает с маршрута на границе агро, и�
 });
 
 it("башня стреляет только в пределах радиуса и выбирает ближайшего", () => {
-  const sim = new Simulation(grid);
+  const sim = battle(grid);
   const tower = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
   sim.tick([spawn("player", 4), spawn("player", 3)]);
   const [far, near] = sim.units;
@@ -96,7 +108,7 @@ it("башня стреляет только в пределах радиуса 
 });
 
 it("главная башня молчит до первого полученного удара и отвечает на следующем тике", () => {
-  const sim = new Simulation(
+  const sim = battle(
     new ArenaGrid({
       ...grid.cfg,
       playerTowers: grid.cfg.playerTowers.filter((t) => t.kind === "king"),
@@ -113,7 +125,7 @@ it("главная башня молчит до первого полученн�
 });
 
 it("разрушение освобождает клетки, включает свою главную башню и меняет цель", () => {
-  const sim = new Simulation(grid, { player: { ...stats, hp: 1000 }, enemy: stats });
+  const sim = battle(grid, { player: { ...stats, hp: 1000 }, enemy: stats });
   const side = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
   const king = sim.towers.find((t) => t.side === "enemy" && t.slot.kind === "king")!;
   sim.tick([spawn("player")]);
@@ -135,8 +147,8 @@ it("разрушение освобождает клетки, включает �
 });
 
 it("одинаковые команды воспроизводят позиции, HP и перезарядки на каждом тике", () => {
-  const a = new Simulation(grid),
-    b = new Simulation(grid);
+  const a = battle(grid),
+    b = battle(grid);
   const commands = [
     spawn("player"),
     spawn("enemy"),

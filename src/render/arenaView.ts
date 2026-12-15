@@ -44,7 +44,7 @@ export class ArenaView {
   private readonly placementSet: Set<number>;
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  private showPlacement = true;
+  private showPlacement = false;
   private hovered: number | null = null;
 
   constructor(
@@ -181,14 +181,25 @@ export class ArenaView {
       for (const cell of rectCells(slot.area)) {
         const index = this.index(cell);
         this.baseColors[index]!.setHex(TERRAIN_COLORS[this.grid.terrainAt(cell)]);
-        if (this.grid.canPlaceUnit(cell, "player")) this.placementSet.add(index);
       }
+      this.placementSet.clear();
+      for (const cell of this.grid.placementCells("player"))
+        this.placementSet.add(this.index(cell));
       this.refreshColors();
     }
     for (const unit of units) {
       let mesh = this.meshes.get(unit.id);
       if (!mesh) {
         mesh = new THREE.Mesh(this.cylinder, this.materials[unit.side]);
+        const scale =
+          unit.card.count > 1
+            ? 0.5
+            : unit.card.id === "stone-golem"
+              ? 1.4
+              : unit.card.id === "crossbowman"
+                ? 0.8
+                : 1;
+        mesh.scale.setScalar(scale);
         this.meshes.set(unit.id, mesh);
         this.scene.add(mesh);
       }
@@ -199,9 +210,14 @@ export class ArenaView {
           x: THREE.MathUtils.lerp(previous.x, pos.x, alpha),
           y: THREE.MathUtils.lerp(previous.y, pos.y, alpha),
         },
-        0.45,
+        0.45 * mesh.scale.y,
       );
       mesh.position.set(world.x, world.y, world.z);
+      // Четыре участника своры делят маршрут, но видны по отдельности.
+      if (unit.card.count > 1) {
+        mesh.position.x += unit.member % 2 === 0 ? -0.25 : 0.25;
+        mesh.position.z += unit.member < 2 ? -0.25 : 0.25;
+      }
     }
     this.renderer.render(this.scene, this.camera);
   }
