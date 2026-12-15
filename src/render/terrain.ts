@@ -494,12 +494,59 @@ export function buildTerrain(
 
   bridges(scene, river);
   border(scene, cfg, river);
+  const clouds = cloudShadows(scene, anisotropy);
 
   return {
     update(seconds) {
       uniforms.time.value = seconds;
+      // Тени облаков медленно плывут по полю.
+      clouds.offset.set(seconds * 0.006, seconds * 0.0025);
     },
   };
+}
+
+/** Мягкие пятна теней от облаков: бесшовная текстура на плоскости над землёй. */
+function cloudShadows(scene: THREE.Scene, anisotropy: number) {
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d")!;
+  const rand = decorRandom(97);
+  for (let i = 0; i < 9; i++) {
+    const cx = rand() * size,
+      cy = rand() * size;
+    for (let k = 0; k < 6; k++) {
+      const x = cx + (rand() - 0.5) * 120,
+        y = cy + (rand() - 0.5) * 70,
+        r = 40 + rand() * 60;
+      for (const dx of [-size, 0, size])
+        for (const dy of [-size, 0, size]) {
+          const grad = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+          grad.addColorStop(0, "rgba(255,255,255,0.5)");
+          grad.addColorStop(1, "rgba(255,255,255,0)");
+          g.fillStyle = grad;
+          g.fillRect(x + dx - r, y + dy - r, 2 * r, 2 * r);
+        }
+    }
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(3, 3);
+  map.anisotropy = anisotropy;
+  const plane = new THREE.Mesh(
+    new THREE.PlaneGeometry(140, 140).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({
+      map,
+      color: 0x0b1a10,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+    }),
+  );
+  plane.position.y = 0.05;
+  plane.renderOrder = 1;
+  scene.add(plane);
+  return map;
 }
 
 /** Деревянные мосты: настил из досок, балки, столбики и перила, каменные опоры. */

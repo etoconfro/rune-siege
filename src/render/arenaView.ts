@@ -551,7 +551,14 @@ export class ArenaView {
       const hit = this.watched.get(b)!;
       const shake = Math.max(0, 1 - (now - hit.hitAt) / 140);
       mesh.scale.set(1 + 0.06 * shake, 1 - 0.08 * shake, 1 + 0.06 * shake);
-      this.indicators.health(mesh.position, b.hp / b.maxHp, 3.5, 2, b.side);
+      this.indicators.health(
+        mesh.position,
+        b.hp / b.maxHp,
+        3.5,
+        2,
+        b.side,
+        this.trail(b, b.hp / b.maxHp, hit.hitAt, now, delta),
+      );
     }
     for (const tower of towers) {
       const slot = tower.slot;
@@ -577,6 +584,7 @@ export class ArenaView {
           bar,
           slot.area.width - 0.3,
           tower.side,
+          this.trail(tower, tower.hp / tower.maxHp, hit.hitAt, now, delta),
         );
         if (label.textContent !== String(tower.hp)) label.textContent = String(tower.hp);
         continue;
@@ -632,6 +640,7 @@ export class ArenaView {
       }
       this.fx.puff(pawn.root.position.clone().setY(Math.max(0.3, pawn.root.position.y)));
       for (const m of pawn.flash) m.dispose();
+      this.lags.delete(id);
       pawn.root.removeFromParent();
       this.pawns.delete(id);
     }
@@ -718,6 +727,7 @@ export class ArenaView {
           rat ? 1.1 : golem ? 4.3 : air ? 2.28 : 3.57,
           rat ? 0.84 : golem ? 2.35 : 1.75,
           unit.side,
+          this.trail(unit.id, unit.hp / unit.maxHp, pawn.hitAt, now, delta),
         );
     }
     this.directions.clear();
@@ -726,6 +736,16 @@ export class ArenaView {
     this.fx.update(Math.min(delta, 0.1), now);
     this.camera.position.copy(this.cameraBase).add(this.fx.shakeOffset);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Светлый «след урона» на полоске HP: держится миг после удара и плавно стекает. */
+  private readonly lags = new Map<unknown, number>();
+  private trail(key: unknown, ratio: number, hitAt: number, now: number, delta: number) {
+    let lag = this.lags.get(key) ?? ratio;
+    if (lag < ratio) lag = ratio;
+    else if (now - hitAt > 280) lag = Math.max(ratio, lag - delta * 0.9);
+    this.lags.set(key, lag);
+    return lag;
   }
 
   private readonly ruins: THREE.Group[] = [];
@@ -953,6 +973,16 @@ export class ArenaView {
       this.labels.set(tower, label);
       this.scene.add(root);
     }
+  }
+
+  /** Экранная точка (CSS-пиксели окна) для точки мира. */
+  toScreen(pos: THREE.Vector3): { x: number; y: number } {
+    const rect = this.canvas.getBoundingClientRect();
+    const p = pos.clone().project(this.camera);
+    return {
+      x: rect.left + ((p.x + 1) * rect.width) / 2,
+      y: rect.top + ((1 - p.y) * rect.height) / 2,
+    };
   }
 
   private readonly size = { w: 0, h: 0, dpr: 0 };

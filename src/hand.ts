@@ -116,7 +116,17 @@ export function mountHand(
     buttons.forEach((button, i) => {
       const card = player.hand[i]!;
       paint(button, card);
-      button.disabled = card.cost > player.mana;
+      const locked = card.cost > player.mana;
+      if (button.disabled && !locked) {
+        button.classList.remove("ready");
+        void button.offsetWidth;
+        button.classList.add("ready");
+      }
+      button.disabled = locked;
+      const need = locked
+        ? Math.min(1, (card.cost - player.mana - player.manaProgress) / card.cost)
+        : 0;
+      button.style.setProperty("--need", need.toFixed(3));
     });
     paint(next, player.deck[0]!);
   };

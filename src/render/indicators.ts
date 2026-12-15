@@ -26,6 +26,7 @@ export class Indicators {
   private readonly hp = { player: new THREE.Color(0x4fb2ff), enemy: new THREE.Color(0xff5243) };
   private readonly colors = { player: new THREE.Color(0x2a6dff), enemy: new THREE.Color(0xff3a2a) };
   private readonly dark = new THREE.Color(0xffffff);
+  private readonly trailColor = new THREE.Color(0xfff2c4);
   private readonly faint = new THREE.Color(0x777777);
 
   constructor(
@@ -81,7 +82,7 @@ export class Indicators {
   begin(units: number, structures: number) {
     this.rings = this.reserve(this.rings, units);
     this.shadows = this.reserve(this.shadows, units);
-    this.bars = this.reserve(this.bars, (units + structures) * 2);
+    this.bars = this.reserve(this.bars, (units + structures) * 3);
     this.bars.count = this.rings.count = this.shadows.count = 0;
   }
   private add(mesh: THREE.InstancedMesh, color: THREE.Color) {
@@ -89,14 +90,27 @@ export class Indicators {
     mesh.setMatrixAt(mesh.count, this.matrix.matrix);
     mesh.setColorAt(mesh.count++, color);
   }
-  health(pos: THREE.Vector3, ratio: number, height: number, width: number, side: Side) {
+  health(
+    pos: THREE.Vector3,
+    ratio: number,
+    height: number,
+    width: number,
+    side: Side,
+    lag = ratio,
+  ) {
     const m = this.matrix;
     m.quaternion.copy(this.camera.quaternion);
     m.position.copy(pos);
     m.position.y += height;
     m.scale.set(width, 0.21, 1);
     this.add(this.bars, this.outline);
-    m.position.x += (ratio - 1) * width * 0.47;
+    const x = m.position.x;
+    if (lag > ratio) {
+      m.position.x = x + (lag - 1) * width * 0.47;
+      m.scale.set(0.94 * lag * width, 0.13, 1);
+      this.add(this.bars, this.trailColor);
+    }
+    m.position.x = x + (ratio - 1) * width * 0.47;
     m.scale.set(0.94 * ratio * width, 0.13, 1);
     this.add(this.bars, this.hp[side]);
   }

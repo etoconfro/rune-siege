@@ -1,3 +1,4 @@
+import type * as THREE from "three";
 import { Models } from "./render/models";
 import { GameAudio, type SoundName } from "./audio";
 import { cards, type Card } from "./sim/cards";
@@ -64,6 +65,7 @@ try {
   document.addEventListener("visibilitychange", () => audio.setHidden(document.hidden));
   let crowns = { player: 0, enemy: 0 };
   let overtime = false;
+  let doubled = false;
   let finished = false;
   const updateScore = () => {
     const seconds = match.secondsLeft;
@@ -76,13 +78,13 @@ try {
     for (const side of ["player", "enemy"] as const) {
       const el = document.getElementById(side)!;
       const text = String(match.crowns[side]);
-      if (el.textContent === text) continue;
-      el.textContent = text;
-      el.classList.remove("bump");
-      void el.offsetWidth;
-      el.classList.add("bump");
+      // Значок подпрыгивает, когда до него долетит корона (flyCrown).
+      if (el.textContent !== text) el.textContent = text;
     }
     document.body.classList.toggle("overtime", match.overtime);
+    document.body.classList.toggle("hurry", !match.result && seconds <= 10);
+    if (match.doubleMana && !doubled && !match.overtime) announce("×2 мана!", "mana");
+    doubled ||= match.doubleMana;
     if (match.crowns.player + match.crowns.enemy > crowns.player + crowns.enemy)
       audio.play("crown");
     crowns = { ...match.crowns };
@@ -90,6 +92,7 @@ try {
       overtime = true;
       audio.setTense(true);
       audio.play("overtime");
+      announce("Овертайм!", "overtime");
     }
     if (match.result && !finished) {
       finished = true;
@@ -143,6 +146,48 @@ try {
     // Запасной таймер: при «уменьшить движение» анимации нет и события конца тоже.
     setTimeout(() => pop.remove(), 2200);
   };
+  // Большая надпись посреди экрана: «×2 мана!», «Овертайм!».
+  const announce = (text: string, kind = "") => {
+    const el = document.createElement("div");
+    el.className = `announce ${kind}`;
+    el.textContent = text;
+    document.body.append(el);
+    setTimeout(() => el.remove(), 2000);
+  };
+  // Корона вылетает из павшей башни и летит к счёту победившей стороны.
+  const flyCrown = (from: THREE.Vector3, winner: "player" | "enemy") => {
+    const start = view.toScreen(from.clone().setY(3));
+    const badge = document.getElementById(winner)!.parentElement!.getBoundingClientRect();
+    const crown = document.createElement("div");
+    crown.className = "flying-crown";
+    crown.innerHTML = '<svg><use href="#crown" /></svg>';
+    document.body.append(crown);
+    const dx = badge.left + badge.width / 2 - start.x,
+      dy = badge.top + badge.height / 2 - start.y;
+    crown.style.left = start.x + "px";
+    crown.style.top = start.y + "px";
+    const flight = crown.animate(
+      [
+        { transform: "translate(-50%, -50%) scale(0.2) rotate(-30deg)", opacity: 0 },
+        { transform: "translate(-50%, -80%) scale(1.6) rotate(8deg)", opacity: 1, offset: 0.3 },
+        { transform: "translate(-50%, -80%) scale(1.4) rotate(0deg)", opacity: 1, offset: 0.5 },
+        {
+          transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.5)`,
+          opacity: 0.9,
+        },
+      ],
+      { duration: 1300, easing: "cubic-bezier(0.5, 0, 0.3, 1)" },
+    );
+    const land = () => {
+      crown.remove();
+      const score = document.getElementById(winner)!;
+      score.classList.remove("bump");
+      void score.offsetWidth;
+      score.classList.add("bump");
+    };
+    flight.onfinish = land;
+    setTimeout(land, 1600);
+  };
   view.onEvent = (event) => {
     switch (event.type) {
       case "spawn":
@@ -158,6 +203,7 @@ try {
       case "death":
         return audio.play("death");
       case "tower-destroyed":
+        flyCrown(event.pos, event.side === "player" ? "enemy" : "player");
         return audio.play("tower");
       case "building-destroyed":
         return audio.play("building");

@@ -200,6 +200,68 @@ class Decals {
   }
 }
 
+/** Рунный круг: два кольца и знаки между ними, белым по прозрачному. */
+function runeTexture() {
+  const size = 256,
+    c = size / 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const g = canvas.getContext("2d")!;
+  g.strokeStyle = "white";
+  g.lineCap = "round";
+  g.shadowColor = "white";
+  g.shadowBlur = 6;
+  for (const [r, w] of [
+    [120, 5],
+    [96, 3],
+    [60, 2],
+  ] as const) {
+    g.lineWidth = w;
+    g.beginPath();
+    g.arc(c, c, r, 0, Math.PI * 2);
+    g.stroke();
+  }
+  // Восемь простых знаков между кольцами.
+  const glyphs = [
+    "M-6 -8 L6 8 M6 -8 L-6 8",
+    "M0 -9 V9 M0 -2 L7 -8",
+    "M-6 9 V-9 L6 0 L-6 0",
+    "M-7 -7 H7 L-7 7 H7",
+    "M0 -9 L7 0 L0 9 L-7 0Z",
+    "M-6 -9 V9 M-6 0 L6 -9 M-6 0 L6 9",
+    "M0 -9 V9 M-7 -3 H7",
+    "M-6 -9 L0 9 L6 -9",
+  ];
+  g.lineWidth = 3;
+  glyphs.forEach((d, i) => {
+    const a = (i / glyphs.length) * Math.PI * 2;
+    g.save();
+    g.translate(c + Math.cos(a) * 108, c + Math.sin(a) * 108);
+    g.rotate(a + Math.PI / 2);
+    g.scale(0.75, 0.75);
+    g.stroke(new Path2D(d));
+    g.restore();
+  });
+  // Звезда внутри.
+  g.lineWidth = 2;
+  g.beginPath();
+  for (let i = 0; i <= 6; i++) {
+    const a = (i * 2 * Math.PI * 2) / 6 - Math.PI / 2;
+    const x = c + Math.cos(a) * 60,
+      y = c + Math.sin(a) * 60;
+    if (i) g.lineTo(x, y);
+    else g.moveTo(x, y);
+  }
+  g.stroke();
+  return new THREE.CanvasTexture(canvas);
+}
+
+interface Rune {
+  mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
+  start: number;
+  radius: number;
+}
+
 export type ProjectileKind = "bolt" | "arrow" | "orb";
 
 interface Flight {
@@ -237,6 +299,8 @@ export class Effects {
   private readonly bolts: THREE.InstancedMesh;
   private readonly orbs: THREE.InstancedMesh;
   private readonly flights: Flight[] = [];
+  private readonly runes: Rune[] = [];
+  private nextRune = 0;
   private readonly meteors: Meteor[] = [];
   private readonly meteorPool: THREE.Group[] = [];
   private readonly flash = new THREE.PointLight(0xffa040, 0, 12, 1.6);
@@ -325,6 +389,23 @@ export class Effects {
       m.frustumCulled = false;
       m.count = 0;
       scene.add(m);
+    }
+    const runeMap = runeTexture();
+    for (let i = 0; i < 8; i++) {
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({
+          map: runeMap,
+          transparent: true,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+          toneMapped: false,
+        }),
+      );
+      mesh.visible = false;
+      mesh.renderOrder = 4;
+      scene.add(mesh);
+      this.runes.push({ mesh, start: 0, radius: 1 });
     }
     this.flash.position.set(0, -50, 0);
     scene.add(this.flash);
@@ -455,6 +536,13 @@ export class Effects {
     );
     this.rings.show(ground, 0xffe7a0, 0.8, 360, radius * 0.1, radius, now);
     this.sparks(ground.clone().setY(0.3), side === "player" ? 0xbfe0ff : 0xffd0c0, 10, 3);
+    const rune = this.runes[this.nextRune]!;
+    this.nextRune = (this.nextRune + 1) % this.runes.length;
+    rune.mesh.position.set(ground.x, 0.06, ground.z);
+    rune.mesh.material.color.set(side === "player" ? 0x7fc0ff : 0xff8a70);
+    rune.mesh.visible = true;
+    rune.start = now;
+    rune.radius = radius * 1.15;
   }
 
   /** Ударная волна по земле. */
@@ -654,6 +742,18 @@ export class Effects {
     this.debrisPool.update(dt);
     this.rings.update(now);
     this.scorches.update(now);
+    // Рунный круг: вспыхивает, медленно вращается и гаснет за 0,9 с.
+    for (const rune of this.runes) {
+      if (!rune.mesh.visible) continue;
+      const t = (now - rune.start) / 900;
+      if (t >= 1) {
+        rune.mesh.visible = false;
+        continue;
+      }
+      rune.mesh.rotation.y = t * 1.2;
+      rune.mesh.scale.setScalar(rune.radius * (0.7 + 0.3 * Math.min(1, t * 5)));
+      rune.mesh.material.opacity = Math.min(1, t * 8) * (1 - t) ** 1.5;
+    }
     const ft = (now - this.flashStart) / 320;
     this.flash.intensity = ft < 1 ? this.flashPower * (1 - ft) ** 2 : 0;
     this.trauma = Math.max(0, this.trauma - dt * 1.6);
