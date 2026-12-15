@@ -12,8 +12,8 @@ const info = $<HTMLDivElement>("cell-info");
 $<HTMLSpanElement>("version").textContent = `v${__APP_VERSION__}`;
 
 try {
-  const grid = new ArenaGrid();
-  const sim = new Simulation(grid);
+  const sim = new Simulation(new ArenaGrid());
+  const grid = sim.grid;
   const pending: GameCommand[] = [];
   const view = new ArenaView($<HTMLCanvasElement>("scene"), grid);
 

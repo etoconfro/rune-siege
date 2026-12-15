@@ -2,10 +2,11 @@
  * Техническая 3D-сцена арены: клетки, башни-заглушки, подсветка зоны размещения,
  * выбор клетки мышью/касанием. Только отображение — правила берутся из src/shared/grid.ts.
  */
+import type { BattleGrid } from "../sim/navigation";
 import type { Unit } from "../sim/units";
 import * as THREE from "three";
 import {
-  ArenaGrid,
+  type TowerSlot,
   cellToWorld,
   rectCells,
   simToWorld,
@@ -47,7 +48,7 @@ export class ArenaView {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    private readonly grid: ArenaGrid,
+    private readonly grid: BattleGrid,
   ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -113,9 +114,32 @@ export class ArenaView {
     player: new THREE.MeshLambertMaterial({ color: 0x205aff }),
     enemy: new THREE.MeshLambertMaterial({ color: 0xff3420 }),
   };
+  private readonly towers = new Map<
+    TowerSlot,
+    THREE.Mesh<THREE.BoxGeometry, THREE.MeshLambertMaterial>
+  >();
   private readonly meshes = new Map<number, THREE.Mesh>();
 
   render(units: readonly Readonly<Unit>[], alpha: number): void {
+    const live = new Set(units.map((u) => u.id));
+    for (const [id, mesh] of this.meshes) {
+      if (live.has(id)) continue;
+      this.scene.remove(mesh);
+      this.meshes.delete(id);
+    }
+    for (const [slot, box] of this.towers) {
+      if (this.grid.standing(slot)) continue;
+      this.scene.remove(box);
+      box.geometry.dispose();
+      box.material.dispose();
+      this.towers.delete(slot);
+      for (const cell of rectCells(slot.area)) {
+        const index = this.index(cell);
+        this.baseColors[index]!.setHex(TERRAIN_COLORS[this.grid.terrainAt(cell)]);
+        if (this.grid.canPlaceUnit(cell, "player")) this.placementSet.add(index);
+      }
+      this.refreshColors();
+    }
     for (const unit of units) {
       let mesh = this.meshes.get(unit.id);
       if (!mesh) {
@@ -162,6 +186,7 @@ export class ArenaView {
         new THREE.MeshLambertMaterial({ color: tower.side === "player" ? 0x4a78d9 : 0xd9534a }),
       );
       box.position.set((first.x + last.x) / 2, h / 2, (first.z + last.z) / 2);
+      this.towers.set(tower, box);
       this.scene.add(box);
     }
   }
