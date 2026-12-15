@@ -18,6 +18,7 @@ const paths: Record<string, string> = {
 const art = new Set([
   "rune-guard",
   "crossbowman",
+  "stone-golem",
   "rat-pack",
   "griffin",
   "rune-obelisk",
