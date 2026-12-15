@@ -6,7 +6,7 @@ import type { GameCommand } from "../sim/core";
 import { Bot, botState } from "./bot";
 
 function setup() {
-  const sim = new Simulation(new ArenaGrid());
+  const sim = new Simulation(new ArenaGrid(), undefined, { instantDeploy: true });
   const bot = new Bot("enemy", 81);
   for (const p of Object.values(sim.players)) p.hand.splice(0, 4, ...cards.slice(0, 4));
   return { sim, bot };

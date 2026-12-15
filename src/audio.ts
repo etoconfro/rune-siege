@@ -103,6 +103,8 @@ export class GameAudio {
   readonly settings: AudioSettings;
   private ctx?: AudioContext;
   private sfx?: GainNode;
+  /** Мягкая шина для звуков боя: верхние частоты срезаны. */
+  private soft?: GainNode;
   private musicBus?: GainNode;
   private noise?: AudioBuffer;
   private readonly plucks = new Map<number, AudioBuffer>();
@@ -138,6 +140,14 @@ export class GameAudio {
     this.sfx = ctx.createGain();
     this.sfx.gain.value = this.settings.sfx ? 0.55 : 0;
     this.sfx.connect(master);
+    // Звуки боя идут через мягкий фильтр: срезаем верха, которые режут уши.
+    const warm = ctx.createBiquadFilter();
+    warm.type = "lowpass";
+    warm.frequency.value = 2600;
+    warm.Q.value = 0.4;
+    this.soft = ctx.createGain();
+    this.soft.gain.value = 0.8;
+    this.soft.connect(warm).connect(this.sfx);
     this.musicBus = ctx.createGain();
     this.musicBus.gain.value = this.settings.music ? 0.2 : 0;
     this.musicBus.connect(master);
@@ -339,62 +349,42 @@ export class GameAudio {
         this.hiss(0.12, 0.1, t + 0.22, "lowpass", 700, 200);
         break;
       case "sword": {
-        const f = 1150 * v;
-        this.tone("triangle", f, f * 0.98, 0.25, 0.09, t);
-        this.tone("sine", f * 2.71, f * 2.7, 0.14, 0.045, t);
-        this.tone("sine", f * 4.1, f * 4.05, 0.08, 0.03, t);
-        this.hiss(0.03, 0.16, t, "highpass", 3200);
-        this.tone("sine", 220, 90, 0.08, 0.12, t);
+        // Свист замаха и глухой удар; металл — едва слышно.
+        const soft = this.soft!;
+        this.hiss(0.14, 0.14, t, "bandpass", 500 * v, 1500 * v, 1.2, soft, 0.05);
+        this.tone("sine", 190 * v, 85, 0.12, 0.16, t + 0.1, soft);
+        this.tone("triangle", 640 * v, 620 * v, 0.12, 0.025, t + 0.1, soft);
         break;
       }
       case "bite":
-        this.hiss(0.05, 0.12, t, "bandpass", 1800 * v, 1400, 4);
-        this.tone("sine", 2200 * v, 2900, 0.05, 0.025, t);
+        this.hiss(0.06, 0.08, t, "bandpass", 900 * v, 650, 2, this.soft!);
+        this.tone("sine", 420 * v, 300, 0.05, 0.04, t, this.soft!);
         break;
       case "crossbow":
-        this.pluck(Math.round(43 + v * 2), 0.4, t, this.sfx, 0.35);
-        this.hiss(0.12, 0.07, t + 0.01, "highpass", 1800, 5000, 1, this.sfx, 0.02);
+        this.pluck(Math.round(40 + v * 2), 0.3, t, this.soft!, 0.3);
+        this.hiss(0.1, 0.05, t + 0.01, "bandpass", 900, 1800, 1, this.soft!, 0.02);
         break;
       case "arrow":
-        this.pluck(Math.round(50 + v * 2), 0.28, t, this.sfx, 0.25);
-        this.hiss(0.1, 0.05, t + 0.01, "highpass", 2000, 5500, 1, this.sfx, 0.02);
+        this.pluck(Math.round(47 + v * 2), 0.2, t, this.soft!, 0.22);
+        this.hiss(0.08, 0.035, t + 0.01, "bandpass", 1000, 2000, 1, this.soft!, 0.02);
         break;
       case "orb":
-        this.tone("sine", 480 * v, 1400, 0.25, 0.07, t, this.sfx, 0.02);
-        this.tone("sine", 720 * v, 2100, 0.22, 0.035, t, this.sfx, 0.02);
-        this.hiss(0.2, 0.03, t, "bandpass", 4000, 6000, 3);
+        this.tone("sine", 420 * v, 900, 0.25, 0.05, t, this.soft!, 0.03);
+        this.tone("sine", 630 * v, 1300, 0.22, 0.025, t, this.soft!, 0.03);
         break;
       case "golem":
         this.tone("sine", 82 * v, 32, 0.5, 0.5, t);
         this.hiss(0.6, 0.32, t, "lowpass", 450, 110);
         this.hiss(0.08, 0.14, t, "bandpass", 900, 600, 2);
         break;
-      case "griffin": {
-        const ctx2 = ctx;
-        const o = ctx2.createOscillator();
-        o.type = "sawtooth";
-        o.frequency.setValueAtTime(1550 * v, t);
-        o.frequency.exponentialRampToValueAtTime(950, t + 0.18);
-        const lfo = ctx2.createOscillator();
-        lfo.frequency.value = 32;
-        const depth = ctx2.createGain();
-        depth.gain.value = 45;
-        lfo.connect(depth).connect(o.frequency);
-        const f = ctx2.createBiquadFilter();
-        f.type = "bandpass";
-        f.frequency.value = 1900;
-        f.Q.value = 3;
-        o.connect(f).connect(this.gain(t, 0.02, 0.05, 0.18, this.sfx));
-        o.start(t);
-        lfo.start(t);
-        o.stop(t + 0.25);
-        lfo.stop(t + 0.25);
-        this.hiss(0.05, 0.08, t + 0.04, "highpass", 3500);
+      case "griffin":
+        // Взмах крыльев и порыв ветра вместо резкого крика.
+        this.hiss(0.18, 0.12, t, "bandpass", 350 * v, 900 * v, 1, this.soft!, 0.04);
+        this.tone("sine", 520 * v, 380, 0.14, 0.035, t + 0.03, this.soft!);
         break;
-      }
       case "impact":
-        this.hiss(0.04, 0.07, t, "bandpass", 1200 * v, 900, 2);
-        this.tone("sine", 300, 120, 0.05, 0.05, t);
+        this.hiss(0.05, 0.06, t, "bandpass", 700 * v, 450, 1.5, this.soft!);
+        this.tone("sine", 240, 110, 0.06, 0.06, t, this.soft!);
         break;
       case "death":
         this.hiss(0.25, 0.08, t, "lowpass", 1200, 300);

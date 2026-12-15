@@ -7,12 +7,13 @@ import { TICK_RATE, type GameCommand } from "./sim/core";
 import { ArenaView } from "./render/arenaView";
 import { ArenaGrid, worldToSim } from "./shared/grid";
 import { Bot, botState } from "./ai/bot";
-import { cardArt, mountHand } from "./hand";
+import { cardArt, cardStats, mountHand } from "./hand";
 
 declare const __APP_VERSION__: string;
 
 const time = document.getElementById("time")!;
 const info = document.getElementById("cell-info")!;
+const stats = document.getElementById("card-stats")!;
 document.getElementById("version")!.textContent = `v${__APP_VERSION__}`;
 
 const SPEAKER =
@@ -244,6 +245,14 @@ try {
     (card) => {
       if (card && !dragging) audio.play("pick");
       dragging = card;
+      // Пока карта выбрана, над рукой видно, на что она способна.
+      stats.classList.toggle("show", !!card);
+      if (card)
+        stats.innerHTML =
+          `<b>${card.name}</b>` +
+          cardStats(card)
+            .map((s) => `<span><i>${s.icon}</i>${s.value}<small>${s.label}</small></span>`)
+            .join("");
       if (!card) {
         info.textContent = "Перетащите карту на поле или коснитесь карты, затем поля";
         document.body.classList.remove("over-arena");

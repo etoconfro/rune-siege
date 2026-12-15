@@ -13,7 +13,7 @@ import { Simulation } from "./units";
 
 const grid = new ArenaGrid();
 function groundBattle(arena: ArenaGrid) {
-  const sim = new Simulation(arena);
+  const sim = new Simulation(arena, undefined, { instantDeploy: true });
   for (const p of Object.values(sim.players)) p.hand[0] = cards.find((c) => c.id === "rune-guard")!;
   return sim;
 }
@@ -83,4 +83,35 @@ it("выбирает ближайшую башню даже без боково�
   for (let i = 0; i < 30 * TICK_RATE && king.hp === king.maxHp; i++) sim.tick();
   expect(king.hp).toBeLessThan(king.maxHp);
   expect(sim.units[0]!.pos).toEqual(cellCenter({ col: 7, row: 26 }));
+});
+
+it("время появления: боец стоит и не бьёт, пока не появится, а потом идёт", () => {
+  const sim = new Simulation(grid);
+  sim.players.player.hand[0] = cards.find((c) => c.id === "rune-guard")!;
+  const command = spawn({ col: 3, row: 13 });
+  sim.tick([command]);
+  const unit = sim.units[0]!;
+  expect(unit.deployTicks).toBe(TICK_RATE * unit.card.unit.deploySeconds);
+  while (sim.tickNumber < unit.deployUntil) {
+    expect(unit.pos).toEqual(command.pos);
+    sim.tick();
+  }
+  for (let i = 0; i < 5; i++) sim.tick();
+  expect(unit.pos).not.toEqual(command.pos);
+});
+
+it("путь сглажен: боец идёт к мосту наискосок, а не лесенкой по клеткам", () => {
+  const sim = groundBattle(grid);
+  const command = spawn({ col: 8, row: 12 });
+  sim.tick([command]);
+  const unit = sim.units[0]!;
+  const steps: { x: number; y: number }[] = [];
+  for (let i = 0; i < TICK_RATE * 2; i++) {
+    sim.tick();
+    steps.push({ x: unit.pos.x - unit.previous.x, y: unit.pos.y - unit.previous.y });
+  }
+  // Лесенка — это чередование шагов строго по x и строго по y. Сглаженный путь идёт
+  // наискосок: оба смещения ненулевые почти на каждом шаге.
+  const diagonal = steps.filter((s) => Math.abs(s.x) > 1e-4 && Math.abs(s.y) > 1e-4);
+  expect(diagonal.length).toBeGreaterThan(steps.length * 0.6);
 });

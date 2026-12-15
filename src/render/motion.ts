@@ -19,7 +19,7 @@ export const SWINGS: Record<string, Swing> = {
   "rat-pack": { duration: 230, reach: 0.3, impact: 0.4, knock: 0.1, lean: 0.25 },
   "stone-golem": { duration: 560, reach: 0.24, impact: 0.5, knock: 0.55, lean: 0.18 },
   crossbowman: { duration: 300, reach: -0.2, impact: 0, knock: 0.18, lean: -0.14 },
-  griffin: { duration: 340, reach: 0.42, impact: 0.42, knock: 0.25, lean: 0.3 },
+  griffin: { duration: 320, reach: 0.25, impact: 0.35, knock: 0.2, lean: 0.25 },
 };
 
 const ease = (t: number) => 1 - (1 - t) ** 3;

@@ -1,3 +1,4 @@
+import { TICK_RATE } from "./sim/core";
 import { maxMana, type Card, type PlayerCards } from "./sim/cards";
 
 // Эмблемы карт на технической арене.
@@ -28,6 +29,43 @@ const art = new Set([
 /** Адрес обложки карты или undefined, если её нет. */
 export function cardArt(id: string) {
   return art.has(id) ? `${import.meta.env.BASE_URL}cards/${id}.webp` : undefined;
+}
+
+/** Характеристики карты для подсказки, пока карта выбрана: здоровье, урон, дальность. */
+export function cardStats(card: Card): { icon: string; label: string; value: string }[] {
+  const seconds = (ticks: number) => (ticks / TICK_RATE).toLocaleString("ru-RU") + " с";
+  if (card.type === "spell") {
+    const s = card.spell;
+    return [
+      { icon: "🔥", label: "по бойцам", value: String(s.damage) },
+      { icon: "🏰", label: "по башням", value: String(Math.round(s.damage * s.towerMultiplier)) },
+      { icon: "◎", label: "радиус", value: s.radius.toLocaleString("ru-RU") },
+    ];
+  }
+  if (card.type === "building") {
+    const b = card.building;
+    return [
+      { icon: "♥", label: "здоровье", value: String(b.hp) },
+      { icon: "⚔", label: "урон", value: String(b.damage) },
+      { icon: "⏳", label: "стоит", value: b.lifetimeSeconds + " с" },
+    ];
+  }
+  const u = card.unit;
+  const many = card.count > 1 ? ` ×${card.count}` : "";
+  return [
+    { icon: "♥", label: "здоровье", value: u.hp + many },
+    {
+      icon: "⚔",
+      label: card.target === "buildings" ? "урон по зданиям" : "урон",
+      value: u.damage + many,
+    },
+    { icon: "⏱", label: "удар раз в", value: seconds(u.cooldownTicks) },
+    {
+      icon: "➶",
+      label: "дальность",
+      value: u.attackRadius <= 1.5 ? "ближний бой" : u.attackRadius.toLocaleString("ru-RU"),
+    },
+  ];
 }
 
 function paint(el: HTMLElement, card: Card) {

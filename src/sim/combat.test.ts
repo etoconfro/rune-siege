@@ -12,7 +12,7 @@ if (guard.type !== "unit") throw new Error("Ожидался страж");
 const stats = guard.unit;
 // Изолируем боевые сценарии от перемешивания и стоимости карт.
 function battle(arena: ArenaGrid, units = { player: stats, enemy: stats }) {
-  const sim = new Simulation(arena);
+  const sim = new Simulation(arena, undefined, { instantDeploy: true });
   for (const side of ["player", "enemy"] as const) {
     const card = { ...guard, cost: 0, unit: units[side] };
     sim.players[side].hand.fill(card);

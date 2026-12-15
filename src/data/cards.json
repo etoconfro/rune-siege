@@ -13,9 +13,10 @@
       "attackRadius": 1,
       "aggroRadius": 4,
       "cooldownTicks": 24,
-      "radius": 0.38,
+      "radius": 0.44,
       "movement": "ground",
-      "attacks": "ground"
+      "attacks": "ground",
+      "deploySeconds": 1
     }
   },
   {
@@ -32,9 +33,10 @@
       "attackRadius": 5.5,
       "aggroRadius": 6,
       "cooldownTicks": 24,
-      "radius": 0.35,
+      "radius": 0.42,
       "movement": "ground",
-      "attacks": "both"
+      "attacks": "both",
+      "deploySeconds": 1
     }
   },
   {
@@ -51,9 +53,10 @@
       "attackRadius": 1,
       "aggroRadius": 0,
       "cooldownTicks": 30,
-      "radius": 0.6,
+      "radius": 0.55,
       "movement": "ground",
-      "attacks": "ground"
+      "attacks": "ground",
+      "deploySeconds": 2
     }
   },
   {
@@ -70,9 +73,10 @@
       "attackRadius": 1,
       "aggroRadius": 3,
       "cooldownTicks": 14,
-      "radius": 0.25,
+      "radius": 0.3,
       "movement": "ground",
-      "attacks": "ground"
+      "attacks": "ground",
+      "deploySeconds": 1
     }
   },
   {
@@ -86,12 +90,13 @@
       "hp": 400,
       "speed": 1.3,
       "damage": 70,
-      "attackRadius": 1.5,
+      "attackRadius": 3,
       "aggroRadius": 5,
       "cooldownTicks": 22,
-      "radius": 0.45,
+      "radius": 0.52,
       "movement": "air",
-      "attacks": "both"
+      "attacks": "both",
+      "deploySeconds": 1
     }
   },
   {

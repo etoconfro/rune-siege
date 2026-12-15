@@ -30,6 +30,9 @@ export interface Unit extends Fighter {
   /** Радиус тела для столкновений (клеток). */
   readonly radius: number;
   previous: SimPos;
+  /** Тик, до которого боец появляется: стоит, не бьёт и не становится целью (кроме заклинаний). */
+  readonly deployUntil: number;
+  readonly deployTicks: number;
 }
 
 interface MovingUnit extends Unit {
@@ -69,7 +72,7 @@ function chase(grid: BattleGrid, unit: MovingUnit, target: Unit): void {
   const plan = unit.plan;
   if (plan.points.length && (unit.movement === "air" || target.movement === "ground"))
     plan.points[plan.points.length - 1] = target.pos;
-  advance(unit);
+  advance(unit, grid);
 }
 
 /** Направления для бойцов в одной точке: без Math.sin, одинаково на любой машине. */
@@ -91,7 +94,45 @@ const FORMATION: readonly SimPos[] = [
   { x: 0.26, y: 0.26 },
 ];
 
-function advance(unit: MovingUnit): void {
+/** Можно ли пройти по прямой от a до b: проверяем линию центра и обе «щеки» тела. */
+function straight(grid: BattleGrid, a: SimPos, b: SimPos, radius: number): boolean {
+  const dx = b.x - a.x,
+    dy = b.y - a.y;
+  const length = Math.sqrt(dx * dx + dy * dy);
+  if (length < 1e-6) return true;
+  const nx = (-dy / length) * radius * 0.8,
+    ny = (dx / length) * radius * 0.8;
+  const steps = Math.ceil(length / 0.25);
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    for (const side of [0, 1, -1]) {
+      const cell = simToCell(
+        { x: a.x + dx * t + nx * side, y: a.y + dy * t + ny * side },
+        grid.cfg,
+      );
+      if (!cell || !isCellInside(cell, grid.cfg) || !grid.isWalkable(cell)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Сглаживание пути: если до одной из следующих точек можно дойти по прямой, идём сразу
+ * к ней. Так бойцы идут плавными диагоналями, а не «лесенкой» по центрам клеток.
+ */
+function smooth(grid: BattleGrid, unit: MovingUnit): void {
+  if (unit.movement === "air") return;
+  const plan = unit.plan;
+  const last = Math.min(plan.points.length - 1, plan.next + 5);
+  for (let i = last; i > plan.next; i--)
+    if (straight(grid, unit.pos, plan.points[i]!, unit.radius)) {
+      plan.next = i;
+      return;
+    }
+}
+
+function advance(unit: MovingUnit, grid?: BattleGrid): void {
+  if (grid) smooth(grid, unit);
   let remaining = unit.speed / TICK_RATE;
   while (remaining > 0 && unit.plan.next < unit.plan.points.length) {
     const goal = unit.plan.points[unit.plan.next]!;
@@ -113,6 +154,8 @@ function advance(unit: MovingUnit): void {
 
 export class Simulation {
   private active: MovingUnit[] = [];
+  /** Бойцы, которые уже появились: только их видят враги и башни. */
+  private targets: MovingUnit[] = [];
   private placed: Building[] = [];
   private pending: Spell[] = [];
   get buildings(): readonly Readonly<Building>[] {
@@ -126,7 +169,15 @@ export class Simulation {
   readonly grid: BattleGrid;
   private readonly defenses: Tower[];
   readonly players: Record<Side, PlayerCards>;
-  constructor(grid: ArenaGrid, seed = 36) {
+  /**
+   * instantDeploy — бойцы готовы сразу, без времени появления. Только для тестов движения
+   * и боя, где задержка появления не важна.
+   */
+  constructor(
+    grid: ArenaGrid,
+    seed = 36,
+    private readonly options: { instantDeploy?: boolean } = {},
+  ) {
     const random = new SeededRandom(seed);
     const deck = matchDeck(random);
     this.players = { player: new PlayerCards(random, deck), enemy: new PlayerCards(random, deck) };
@@ -158,12 +209,18 @@ export class Simulation {
         ...card.unit,
         maxHp: card.unit.hp,
         readyAt: 0,
+        deployUntil: this.tickNumber + this.deployTicks(card),
+        deployTicks: this.deployTicks(card),
         pos: origin,
         previous: origin,
         revision: this.grid.revision,
         plan: route(this.grid, origin, side, card.unit.movement === "air"),
       });
     }
+  }
+
+  private deployTicks(card: UnitCard) {
+    return this.options.instantDeploy ? 0 : secondsToTicks(card.unit.deploySeconds);
   }
 
   tick(commands: readonly GameCommand[] = []): void {
@@ -191,6 +248,7 @@ export class Simulation {
         this.updateCrowd();
       }
     }
+    this.targets = this.active.filter((u) => !(u.deployUntil > this.tickNumber));
     for (const tower of this.defenses) if (tower.enabled) this.shoot(tower);
     // Два массива упорядочены по ID. Объединяем ходы без пересортировки.
     let i = 0;
@@ -295,7 +353,7 @@ export class Simulation {
 
   private shoot(source: Fighter) {
     if (source.hp <= 0 || source.readyAt > this.tickNumber) return;
-    const enemy = nearestEnemy(source, this.active, source.attackRadius);
+    const enemy = nearestEnemy(source, this.targets, source.attackRadius);
     if (enemy) attack(source, enemy, this.tickNumber);
   }
 
@@ -349,6 +407,7 @@ export class Simulation {
 
   private act(unit: MovingUnit) {
     unit.previous = unit.pos;
+    if (this.tickNumber < unit.deployUntil) return;
     const air = unit.movement === "air";
     const changed = unit.revision !== this.grid.revision;
     unit.revision = this.grid.revision;
@@ -356,7 +415,7 @@ export class Simulation {
       unit.pursuit = undefined;
       unit.plan = { target: undefined, points: [], next: 0 };
     }
-    const enemy = unit.card.target === "any" && nearestEnemy(unit, this.active, unit.aggroRadius);
+    const enemy = unit.card.target === "any" && nearestEnemy(unit, this.targets, unit.aggroRadius);
     const range = unit.attackRadius ** 2;
     if (enemy) {
       if (distanceSquared(unit.pos, enemy.pos) <= range) attack(unit, enemy, this.tickNumber);
@@ -402,7 +461,7 @@ export class Simulation {
           if (distanceSquared(unit.pos, c) < distanceSquared(unit.pos, near)) near = c;
         unit.plan.points.push(near);
       }
-      advance(unit);
+      advance(unit, this.grid);
       return;
     }
     if (unit.readyAt > this.tickNumber) return;
