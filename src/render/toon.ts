@@ -74,7 +74,7 @@ let outlineMaterial: THREE.ShaderMaterial | undefined;
 export function outlineMaterialFor() {
   outlineMaterial ??= new THREE.ShaderMaterial({
     side: THREE.BackSide,
-    uniforms: { thickness: { value: 0.045 }, color: { value: new THREE.Color(0x1c130e) } },
+    uniforms: { thickness: { value: 0.028 }, color: { value: new THREE.Color(0x1c130e) } },
     vertexShader: `
       #include <common>
       #include <skinning_pars_vertex>

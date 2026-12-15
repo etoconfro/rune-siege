@@ -1,4 +1,13 @@
-import { attack, canHit, createTower, nearestEnemy, type Fighter, type Tower } from "./combat";
+import {
+  attack,
+  canHit,
+  createTower,
+  nearestEnemy,
+  reach,
+  STRUCTURE_EDGE,
+  type Fighter,
+  type Tower,
+} from "./combat";
 import {
   BattleGrid,
   distanceSquared,
@@ -54,7 +63,9 @@ function chase(grid: BattleGrid, unit: MovingUnit, target: Unit): void {
           ? pathTo(
               grid,
               start,
-              (c) => distanceSquared(cellCenter(c, grid.cfg), target.pos) <= unit.attackRadius ** 2,
+              (c) =>
+                distanceSquared(cellCenter(c, grid.cfg), target.pos) <=
+                reach(unit, target.radius) ** 2,
               unit.side,
             )
           : path(grid, start, goal, unit.side);
@@ -443,9 +454,10 @@ export class Simulation {
       unit.plan = { target: undefined, points: [], next: 0 };
     }
     const enemy = unit.card.target === "any" && nearestEnemy(unit, this.targets, unit.aggroRadius);
-    const range = unit.attackRadius ** 2;
+    const range = reach(unit, STRUCTURE_EDGE) ** 2;
     if (enemy) {
-      if (distanceSquared(unit.pos, enemy.pos) <= range) attack(unit, enemy, this.tickNumber);
+      if (distanceSquared(unit.pos, enemy.pos) <= reach(unit, enemy.radius) ** 2)
+        attack(unit, enemy, this.tickNumber);
       else chase(this.grid, unit, enemy);
 
       return;

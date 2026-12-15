@@ -48,6 +48,18 @@ export function createTower(slot: TowerSlot, id: number, cfg: ArenaConfig): Towe
   };
 }
 
+/** Полкартки: от центра клетки здания до её края. */
+export const STRUCTURE_EDGE = 0.5;
+
+/**
+ * Дальность атаки бойца считается от края до края, как в жанре: attackRadius — зазор между
+ * телами. Возвращает дистанцию между центрами, на которой удар достаёт цель.
+ * targetRadius — радиус бойца-цели или STRUCTURE_EDGE для зданий и башен.
+ */
+export function reach(attacker: { attackRadius: number; radius: number }, targetRadius: number) {
+  return attacker.attackRadius + attacker.radius + targetRadius;
+}
+
 export function canHit(attacker: Pick<Fighter, "attacks">, movement: Movement) {
   return attacker.attacks === "both" || attacker.attacks === movement;
 }

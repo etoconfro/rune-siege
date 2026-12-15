@@ -76,7 +76,7 @@ function hatchTexture() {
 }
 
 /** Наклон камеры от горизонта в градусах. Камера не вращается. */
-const CAMERA_PITCH_DEG = 45;
+const CAMERA_PITCH_DEG = 52;
 
 function towerBar(slot: TowerSlot) {
   return slot.kind === "king" ? 5.05 : 3.95;
@@ -216,7 +216,9 @@ export class ArenaView {
       far: 56,
     });
     sun.shadow.camera.updateProjectionMatrix();
-    sun.shadow.mapSize.set(2048, 2048);
+    // На телефонах карта теней меньше: тени чуть мягче, зато кадр рисуется быстрее.
+    const phone = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+    sun.shadow.mapSize.setScalar(phone ? 1024 : 2048);
     sun.shadow.radius = 3;
     sun.shadow.normalBias = 0.035;
     sun.shadow.bias = -0.0003;
