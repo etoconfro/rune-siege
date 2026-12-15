@@ -3,12 +3,50 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
-const units = {
-  "rune-guard": { file: "knight", height: 1.78, attack: "1H_Melee_Attack_Chop" },
-  crossbowman: { file: "rogue_hooded", height: 1.78, attack: "2H_Ranged_Shoot" },
-  "rat-pack": { file: "rat", height: 0.43, attack: "RatArmature|Rat_Attack" },
+interface UnitModel {
+  file: string;
+  height: number;
+  idle: string;
+  walk: string;
+  attack: string;
+  death: string;
+}
+const units: Record<string, UnitModel> = {
+  "stone-golem": {
+    file: "stone-golem",
+    height: 3.25,
+    idle: "Idle",
+    walk: "Walk",
+    death: "Death",
+    attack: "Earthquake",
+  },
+  "rune-guard": {
+    file: "knight",
+    height: 2.76,
+    idle: "Idle",
+    walk: "Running_A",
+    death: "Death_A",
+    attack: "1H_Melee_Attack_Chop",
+  },
+  crossbowman: {
+    file: "rogue_hooded",
+    height: 2.43,
+    idle: "2H_Ranged_Aiming",
+    walk: "Running_A",
+    death: "Death_A",
+    attack: "2H_Ranged_Shoot",
+  },
+  "rat-pack": {
+    file: "rat",
+    height: 0.68,
+    idle: "RatArmature|Rat_Idle",
+    walk: "RatArmature|Rat_Run",
+    death: "RatArmature|Rat_Death",
+    attack: "RatArmature|Rat_Attack",
+  },
 };
 const scenery = {
+  obelisk: "buildings/neutral/statue_obelisk",
   tree: "decor/nature/tree_single_A",
   pine: "decor/nature/tree_single_B",
   rock: "decor/nature/rock_single_A",
@@ -56,6 +94,34 @@ function equipment(mesh: THREE.Mesh, body: THREE.SkinnedMesh, joint: number) {
   return geometry;
 }
 
+function paintVertices(geometry: THREE.BufferGeometry, color: THREE.Color) {
+  const count = geometry.getAttribute("position").count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) color.toArray(colors, 3 * i);
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
+// Пока нет анимированного грифона CC0, оставляем цилиндр и два крыла.
+// Один общий шаблон на сторону вместо трёх отдельных вызовов на бойца.
+export function griffinPlaceholder(color: THREE.Color) {
+  const body = paintVertices(new THREE.CylinderGeometry(0.36, 0.36, 0.9, 20), color);
+  const wings = [-1, 1].map((sign) => {
+    const wing = new THREE.ConeGeometry(0.25, 1, 4)
+      .rotateZ(-sign * 1.1)
+      .translate(sign * 0.58, 0.25, 0);
+    return paintVertices(wing, new THREE.Color(0xffde80));
+  });
+  const mesh = new THREE.Mesh(
+    mergeGeometries([body, ...wings]),
+    new THREE.MeshLambertMaterial({ vertexColors: true }),
+  );
+  mesh.castShadow = true;
+  mesh.scale.setScalar(1.6);
+  mesh.position.y = 0.72;
+  return mesh;
+}
+
 function prepare(gltf: GLTF) {
   const root = gltf.scene;
   const parts: THREE.SkinnedMesh[] = [];
@@ -64,8 +130,21 @@ function prepare(gltf: GLTF) {
     if (node instanceof THREE.Mesh) node.castShadow = true;
     if (node instanceof THREE.SkinnedMesh) parts.push(node);
   });
-  // У KayKit шесть частей тела с одинаковой привязкой к одному скелету.
   const first = parts[0];
+  // У крысы два однотонных материала без карт. Запекаем их цвета один раз.
+  if (
+    first &&
+    first.parent?.name === "Rat" &&
+    parts.every((p) => p.material instanceof THREE.MeshStandardMaterial && !p.material.map)
+  ) {
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true });
+    for (const part of parts) {
+      const color = (part.material as THREE.MeshStandardMaterial).color;
+      paintVertices(part.geometry, color);
+      part.material = material;
+    }
+  }
+  // У KayKit шесть частей тела с одинаковой привязкой к одному скелету.
   if (
     first &&
     parts.length > 1 &&
@@ -106,19 +185,27 @@ interface Character {
   clips: Record<"idle" | "walk" | "attack" | "death", THREE.AnimationClip>;
 }
 
-function character(gltf: GLTF, spec: (typeof units)[keyof typeof units]): Character {
+function character(gltf: GLTF, spec: UnitModel): Character {
   const root = prepare(gltf);
-  const rat = spec.file === "rat";
+
+  const golem = spec.file === "stone-golem";
+  // В исходнике Stan смотрит вдоль +X. У остальных бойцов вперёд направлена +Z.
+  if (golem) {
+    root.rotation.y = -Math.PI / 2;
+    root.traverse((node) => {
+      if (node instanceof THREE.Mesh) node.material.color.setRGB(1.45, 1.65, 2);
+    });
+  }
   const find = (name: string) => {
     const clip = THREE.AnimationClip.findByName(gltf.animations, name);
     if (!clip) throw new Error(name);
     return clip;
   };
   const clips = {
-    idle: find(rat ? "RatArmature|Rat_Idle" : "Idle"),
-    walk: find(rat ? "RatArmature|Rat_Run" : "Running_A"),
+    idle: find(spec.idle),
+    walk: find(spec.walk),
     attack: find(spec.attack),
-    death: find(rat ? "RatArmature|Rat_Death" : "Death_A"),
+    death: find(spec.death),
   };
   const mixer = new THREE.AnimationMixer(root);
   mixer.clipAction(clips.idle).play();
@@ -130,7 +217,7 @@ function character(gltf: GLTF, spec: (typeof units)[keyof typeof units]): Charac
   });
   const scale = spec.height / (bounds.max.y - bounds.min.y);
   root.scale.setScalar(scale);
-  root.position.y = rat ? -bounds.min.y * scale : 0;
+  root.position.y = -bounds.min.y * scale;
   mixer.stopAllAction();
   return { root, clips };
 }
@@ -153,7 +240,7 @@ export class Models {
         load("units/" + spec.file + ".glb", (g) => this.characters.set(id, character(g, spec))),
       ),
       ...Object.entries(scenery).map(([id, path]) =>
-        load(path + ".gltf", (g) => this.objects.set(id, prepare(g))),
+        load(path + (id === "obelisk" ? ".glb" : ".gltf"), (g) => this.objects.set(id, prepare(g))),
       ),
     ]);
   }
