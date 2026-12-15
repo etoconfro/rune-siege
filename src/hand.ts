@@ -75,16 +75,6 @@ export function mountHand(
     buttons.forEach((b, i) => b.classList.toggle("selected", i === index));
     highlight(index === undefined ? null : player.hand[index]!);
   };
-  // Карта «ныряет» в поле в точке броска.
-  const dive = (source: HTMLElement, x: number, y: number) => {
-    const el = source.cloneNode(true) as HTMLElement;
-    el.className = "card dive";
-    el.style.left = x + "px";
-    el.style.top = y + "px";
-    document.body.append(el);
-    el.addEventListener("animationend", () => el.remove());
-    setTimeout(() => el.remove(), 600);
-  };
   const buttons = player.hand.map((_, index) => {
     const button = document.createElement("button");
     button.className = "card";
@@ -122,9 +112,9 @@ export function mountHand(
           tapped = true;
           return;
         }
+        // Боец появляется сразу на клетке — карта никуда не летит.
         if (!drop(index, event.clientX, event.clientY)) return;
         selected = undefined;
-        dive(ghost, event.clientX, event.clientY);
       };
       button.onlostpointercapture = (event) => {
         if (event.pointerId !== active) return;
@@ -144,9 +134,7 @@ export function mountHand(
     if (!(e.target instanceof HTMLCanvasElement)) return;
     const button = buttons[selected]!;
     if (button.disabled || !drop(selected, e.clientX, e.clientY)) return;
-    const ghost = button.cloneNode(true) as HTMLElement;
     select(undefined);
-    dive(ghost, e.clientX, e.clientY);
   });
   return () => {
     // Полоска заполняется плавно: целые деления плюс доля следующего.

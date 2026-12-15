@@ -44,6 +44,16 @@ it("игнорирует команду другого тика", () => {
   expect(sim.units).toHaveLength(0);
 });
 
+it("в ближнем бою бойцы стоят на расстоянии, а не друг в друге", () => {
+  const sim = groundBattle(grid);
+  sim.tick([spawn({ col: 4, row: 13 }), spawn({ col: 4, row: 18 }, "enemy")]);
+  for (let i = 0; i < 4 * TICK_RATE; i++) sim.tick();
+  const [a, b] = sim.units;
+  const d = Math.hypot(a!.pos.x - b!.pos.x, a!.pos.y - b!.pos.y);
+  expect(a!.hp).toBeLessThan(a!.maxHp);
+  expect(d).toBeGreaterThan(a!.radius + b!.radius + 0.3);
+});
+
 it("бойца можно поставить поверх своего — они расступаются", () => {
   const sim = groundBattle(grid);
   sim.tick([spawn({ col: 4, row: 10 })]);
@@ -91,7 +101,11 @@ it.each(["player", "enemy"] as const)(
       expect(bridgeRows).toEqual(new Set(grid.cfg.riverRows));
       const col = Math.max(3, Math.min(4, start.col));
       const expectedCol = start.col < 9 ? col : Math.max(13, Math.min(14, start.col));
-      expect(unit.pos).toEqual(cellCenter({ col: expectedCol, row: side === "player" ? 24 : 7 }));
+      // Боец останавливается, как только достаёт башню (дальность — от края до края),
+      // то есть не дальше клетки у башни и не ближе полклетки до неё.
+      const stop = cellCenter({ col: expectedCol, row: side === "player" ? 24 : 7 });
+      const gap = Math.hypot(unit.pos.x - stop.x, unit.pos.y - stop.y);
+      expect(gap).toBeLessThan(0.6);
       expect(unit.previous).toEqual(unit.pos);
     }
   },
@@ -107,7 +121,8 @@ it("выбирает ближайшую башню даже без боково�
   const king = sim.towers.find((t) => t.side === "enemy" && t.slot.kind === "king")!;
   for (let i = 0; i < 30 * TICK_RATE && king.hp === king.maxHp; i++) sim.tick();
   expect(king.hp).toBeLessThan(king.maxHp);
-  expect(sim.units[0]!.pos).toEqual(cellCenter({ col: 7, row: 26 }));
+  const stop = cellCenter({ col: 7, row: 26 });
+  expect(Math.hypot(sim.units[0]!.pos.x - stop.x, sim.units[0]!.pos.y - stop.y)).toBeLessThan(0.6);
 });
 
 it("время появления: боец стоит и не бьёт, пока не появится, а потом идёт", () => {
