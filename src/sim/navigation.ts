@@ -1,3 +1,4 @@
+import type { Card } from "./cards";
 import {
   ArenaGrid,
   cellCenter,
@@ -5,6 +6,7 @@ import {
   rectCells,
   simToCell,
   type GridPos,
+  type CellRect,
   type Side,
   type Lane,
   type SimPos,
@@ -14,6 +16,38 @@ import {
 
 // Изменения местности принадлежат одному матчу. Исходная карта остаётся неизменной.
 export class BattleGrid extends ArenaGrid {
+  private readonly occupied = new Set<number>();
+  revision = 0;
+  occupy(area: CellRect, occupied: boolean) {
+    for (const c of rectCells(area)) {
+      const key = c.row * this.cfg.width + c.col;
+      if (occupied) this.occupied.add(key);
+      else this.occupied.delete(key);
+    }
+    this.revision++;
+  }
+
+  override canPlaceBuilding(
+    anchor: GridPos,
+    size: number,
+    side: Side,
+    occupied: readonly CellRect[] = [],
+    opened: ReadonlySet<Lane> = this.opened[side],
+  ) {
+    return super.canPlaceBuilding(anchor, size, side, occupied, opened);
+  }
+
+  canPlay(card: Card, pos: SimPos, side: Side) {
+    if (card.type === "spell") return this.canCastSpell(pos);
+    const cell = simToCell(pos, this.cfg);
+    return (
+      !!cell &&
+      (card.type === "unit"
+        ? this.canPlaceUnit(cell, side)
+        : this.canPlaceBuilding(cell, card.building.size, side))
+    );
+  }
+
   private readonly cleared = new Set<number>();
 
   private readonly opened: Record<Side, Set<Lane>> = { player: new Set(), enemy: new Set() };
@@ -34,6 +68,7 @@ export class BattleGrid extends ArenaGrid {
   }
 
   destroy(slot: TowerSlot): void {
+    this.revision++;
     if (slot.kind === "side" && slot.lane)
       this.opened[slot.side === "enemy" ? "player" : "enemy"].add(slot.lane);
     for (const cell of rectCells(slot.area)) this.cleared.add(cell.row * this.cfg.width + cell.col);
@@ -41,6 +76,7 @@ export class BattleGrid extends ArenaGrid {
 
   override terrainAt(cell: GridPos): Terrain {
     const terrain = super.terrainAt(cell);
+    if (this.occupied.has(cell.row * this.cfg.width + cell.col)) return "blocked";
     return terrain === "tower" && this.cleared.has(cell.row * this.cfg.width + cell.col)
       ? "ground"
       : terrain;
@@ -68,11 +104,20 @@ function neighbors({ col, row }: GridPos, forward: number): GridPos[] {
 
 // Фиксированный порядок соседей разрешает ничьи при поиске в ширину.
 export function path(grid: ArenaGrid, start: GridPos, goal: GridPos, side: Side): GridPos[] {
+  return pathTo(grid, start, (c) => c.col === goal.col && c.row === goal.row, side);
+}
+
+export function pathTo(
+  grid: ArenaGrid,
+  start: GridPos,
+  reached: (c: GridPos) => boolean,
+  side: Side,
+): GridPos[] {
   const queue = [start];
   const parent = new Map<GridPos, GridPos>();
   const seen = new Set([start.row * grid.cfg.width + start.col]);
   for (const cell of queue) {
-    if (cell.col === goal.col && cell.row === goal.row) {
+    if (reached(cell)) {
       const result = [];
       for (let p = cell; p !== start; p = parent.get(p)!) result.push(p);
       return result.reverse();
@@ -90,25 +135,31 @@ export function path(grid: ArenaGrid, start: GridPos, goal: GridPos, side: Side)
 
 export interface Route {
   target: TowerSlot | undefined;
+  buildingId?: number;
   points: SimPos[];
   next: number;
 }
 
-export function route(grid: BattleGrid, pos: SimPos, side: Side): Route {
+export function route(grid: BattleGrid, pos: SimPos, side: Side, air = false): Route {
   const cfg = grid.cfg;
   const start = simToCell(pos, cfg)!;
   const direction = side === "player" ? 1 : -1;
   const enemy = side === "player" ? "enemy" : "player";
   const cells: GridPos[] = [];
   let from = start;
-  if (!grid.isOwnHalf(start, enemy)) {
+  if (!air && !grid.isOwnHalf(start, enemy)) {
     const lane = laneOfCol(start.col, cfg);
     const col = cfg.bridgeCols
       .filter((c) => laneOfCol(c, cfg) === lane)
       .sort((a, b) => Math.abs(a - start.col) - Math.abs(b - start.col))[0]!;
     const row = direction === 1 ? Math.max(...cfg.riverRows) + 1 : Math.min(...cfg.riverRows) - 1;
-    from = { col, row };
-    cells.push(...path(grid, start, from, side));
+    const exit = { col, row };
+    const bridgePath = grid.isWalkable(exit) ? path(grid, start, exit, side) : [];
+    // Если выход перекрыт, ищем путь от текущей клетки, без прыжка через преграду.
+    if (bridgePath.length) {
+      from = exit;
+      cells.push(...bridgePath);
+    }
   }
   const origin = from === start ? pos : cellCenter(from, cfg);
   const distance = (cell: GridPos) => distanceSquared(origin, cellCenter(cell, cfg));
@@ -117,11 +168,21 @@ export function route(grid: BattleGrid, pos: SimPos, side: Side): Route {
     .flatMap((target) => rectCells(target.area).map((cell) => ({ target, cell })))
     .sort((a, b) => distance(a.cell) - distance(b.cell))[0];
   if (!nearest) return { target: undefined, points: [], next: 0 };
+  if (air) return { target: nearest.target, points: [cellCenter(nearest.cell, cfg)], next: 0 };
   const stop = neighbors(nearest.cell, -direction)
     .filter((c) => grid.isWalkable(c))
-    .sort((a, b) => distance(a) - distance(b))[0]!;
-  cells.push(...path(grid, from, stop, side));
-  // После погони юнит может стоять у края конечной клетки.
-  if (!cells.length) cells.push(stop);
+    .sort((a, b) => distance(a) - distance(b))[0];
+  const segment = stop ? path(grid, from, stop, side) : [];
+  if (segment.length) cells.push(...segment);
+  else if (stop && stop.col === from.col && stop.row === from.row) cells.push(stop);
+  else cells.push(...approach(grid, from, nearest.target.area, side));
   return { target: nearest.target, points: cells.map((c) => cellCenter(c, cfg)), next: 0 };
+}
+
+export function approach(grid: ArenaGrid, start: GridPos, area: CellRect, side: Side) {
+  const cells = rectCells(area);
+  const adjacent = (c: GridPos) =>
+    cells.some((t) => Math.abs(c.col - t.col) + Math.abs(c.row - t.row) === 1) &&
+    grid.isWalkable(c);
+  return adjacent(start) ? [start] : pathTo(grid, start, adjacent, side);
 }

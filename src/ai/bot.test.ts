@@ -8,7 +8,7 @@ import { Bot, botState } from "./bot";
 function setup() {
   const sim = new Simulation(new ArenaGrid());
   const bot = new Bot("enemy", 81);
-  sim.players.enemy.hand.splice(0, 4, ...cards);
+  for (const p of Object.values(sim.players)) p.hand.splice(0, 4, ...cards.slice(0, 4));
   return { sim, bot };
 }
 function next(sim: Simulation, bot: Bot) {
@@ -100,7 +100,7 @@ it("при одинаковом seed боты проводят одинаков�
         const player = sim.players[cmd.side];
         expect(cmd.tick).toBe(i);
         expect(player.hand[cmd.handIndex]!.cost).toBeLessThanOrEqual(player.mana);
-        expect(sim.grid.canPlaceUnit(simToCell(cmd.pos)!, cmd.side)).toBe(true);
+        expect(sim.grid.canPlay(player.hand[cmd.handIndex]!, cmd.pos, cmd.side)).toBe(true);
       }
       history.push(...commands);
       sim.tick(commands);
@@ -167,4 +167,71 @@ it("использует голема как щит против арбалет�
   for (let tick = 31; tick <= 61; tick++)
     moves.push(...bot.decide({ ...state, tick, units: [archer] }));
   expect(state.hand[moves[0]!.handIndex]!.id).toBe("stone-golem");
+});
+
+it.each(["rune-obelisk", "griffin"])("отвечает на голема картой %s в разрешённой точке", (id) => {
+  const { sim, bot } = setup();
+  sim.players.enemy.hand[0] = cards.find((c) => c.id === id)!;
+  sim.tick([
+    {
+      type: "play_card",
+      tick: 0,
+      side: "player",
+      handIndex: 2,
+      pos: cellCenter({ col: 4, row: 14 }),
+    },
+  ]);
+  while (!sim.grid.isOwnHalf(simToCell(sim.units[0]!.pos)!, "enemy") && sim.tickNumber < 100)
+    sim.tick();
+  const cmd = next(sim, bot);
+  const chosen = sim.players.enemy.hand[cmd.handIndex]!;
+  expect(chosen.id).toBe(id);
+  expect(sim.grid.canPlay(chosen, cmd.pos, "enemy")).toBe(true);
+  sim.tick([cmd]);
+  if (id === "rune-obelisk") expect(sim.buildings).toHaveLength(1);
+  else expect(sim.units.some((u) => u.side === "enemy" && u.movement === "air")).toBe(true);
+});
+
+it("выбирает грифона для атаки и не тратит руну на одиночную цель", () => {
+  const { sim, bot } = setup();
+  sim.players.enemy.hand[0] = cards.find((c) => c.id === "griffin")!;
+  sim.players.enemy.hand[1] = cards.find((c) => c.id === "fire-rune")!;
+  sim.players.enemy.mana = 8;
+  sim.tick([
+    {
+      type: "play_card",
+      tick: 0,
+      side: "player",
+      handIndex: 0,
+      pos: cellCenter({ col: 3, row: 0 }),
+    },
+  ]);
+  const cmd = next(sim, bot);
+  expect(sim.players.enemy.hand[cmd.handIndex]!.id).toBe("griffin");
+});
+
+it.each(["крысы", "три юнита"])("бот наводит руну на скопление за рекой — %s", (variant) => {
+  const { sim, bot } = setup();
+  sim.players.enemy.hand[0] = cards.find((c) => c.id === "fire-rune")!;
+  sim.players.player.mana = 10;
+  const count = variant === "крысы" ? 1 : 3;
+  sim.tick(
+    Array.from({ length: count }, (_, i) => {
+      sim.players.player.hand[i] = cards.find(
+        (c) => c.id === (variant === "крысы" ? "rat-pack" : "rune-guard"),
+      )!;
+      return {
+        type: "play_card" as const,
+        tick: 0,
+        side: "player" as const,
+        handIndex: i,
+        pos: cellCenter({ col: 3, row: 8 }),
+      };
+    }),
+  );
+  const cmd = next(sim, bot);
+  expect(sim.players.enemy.hand[cmd.handIndex]!.id).toBe("fire-rune");
+  expect(sim.grid.canCastSpell(cmd.pos)).toBe(true);
+  sim.tick([cmd]);
+  expect(sim.spells[0]?.pos).toEqual(cmd.pos);
 });

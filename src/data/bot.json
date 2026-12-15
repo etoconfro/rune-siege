@@ -3,5 +3,7 @@
   "minReactionSeconds": 0.5,
   "maxReactionSeconds": 1.5,
   "golemBackRows": 4,
-  "supportGap": 3
+  "supportGap": 2,
+  "clusterSize": 3,
+  "obeliskGap": 4
 }

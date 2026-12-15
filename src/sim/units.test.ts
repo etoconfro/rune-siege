@@ -1,3 +1,4 @@
+import { cards } from "./cards";
 import { expect, it } from "vitest";
 import {
   ArenaGrid,
@@ -11,12 +12,17 @@ import { TICK_RATE, type GameCommand } from "./core";
 import { Simulation } from "./units";
 
 const grid = new ArenaGrid();
+function groundBattle(arena: ArenaGrid) {
+  const sim = new Simulation(arena);
+  for (const p of Object.values(sim.players)) p.hand[0] = cards.find((c) => c.id === "rune-guard")!;
+  return sim;
+}
 function spawn(cell: GridPos, side: Side = "player"): GameCommand {
   return { type: "play_card", tick: 0, side, handIndex: 0, pos: cellCenter(cell) };
 }
 
 it("отклоняет размещение на башне, реке, мосту, чужой половине и команду другого тика", () => {
-  const sim = new Simulation(grid);
+  const sim = groundBattle(grid);
   sim.tick([
     spawn({ col: 3, row: 5 }),
     spawn({ col: 0, row: 15 }),
@@ -28,7 +34,7 @@ it("отклоняет размещение на башне, реке, мост�
 });
 
 it("за секунду проходит заданное расстояние без потерь на границах клеток", () => {
-  const sim = new Simulation(grid);
+  const sim = groundBattle(grid);
   const command = spawn({ col: 3, row: 13 });
   sim.tick([command]);
   const unit = sim.units[0]!;
@@ -42,7 +48,7 @@ it.each(["player", "enemy"] as const)(
   "из каждой разрешённой клетки %s проходит по своему мосту и останавливается у башни",
   (side) => {
     for (const start of grid.placementCells(side)) {
-      const sim = new Simulation(grid);
+      const sim = groundBattle(grid);
       sim.tick([spawn(start, side)]);
       const unit = sim.units[0]!;
       const bridgeRows = new Set<number>();
@@ -71,7 +77,7 @@ it("выбирает ближайшую башню даже без боково�
     ...grid.cfg,
     playerTowers: grid.cfg.playerTowers.filter((t) => t.lane !== "left"),
   });
-  const sim = new Simulation(arena);
+  const sim = groundBattle(arena);
   sim.tick([spawn({ col: 4, row: 14 })]);
   const king = sim.towers.find((t) => t.side === "enemy" && t.slot.kind === "king")!;
   for (let i = 0; i < 10 * TICK_RATE && king.hp === king.maxHp; i++) sim.tick();

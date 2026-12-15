@@ -8,6 +8,7 @@ import { distanceSquared } from "./navigation";
 
 const grid = new ArenaGrid();
 const guard = cards.find((c) => c.id === "rune-guard")!;
+if (guard.type !== "unit") throw new Error("Ожидался страж");
 const stats = guard.unit;
 // Изолируем боевые сценарии от перемешивания и стоимости карт.
 function battle(arena: ArenaGrid, units = { player: stats, enemy: stats }) {

@@ -39,22 +39,31 @@ it("считает всех лидеров стороны, пропускает 
   expect(table).toContain("Арбалетчик | —");
 });
 
-it.each(cards)("одна карта «$name» у моста против полной боковой башни", (card) => {
-  const sim = new Simulation(new ArenaGrid());
-  const tower = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
-  const handIndex = sim.players.player.hand.findIndex((c) => c.id === card.id);
-  expect(handIndex).toBeGreaterThanOrEqual(0);
-  sim.tick([
-    { type: "play_card", side: "player", tick: 0, handIndex, pos: cellCenter({ col: 3, row: 14 }) },
-  ]);
-  expect(sim.units).toHaveLength(card.count);
-  let firstHit = 0;
-  while (sim.units.length && tower.hp > 0 && !sim.match.result) {
-    sim.tick();
-    if (!firstHit && tower.hp < tower.maxHp) firstHit = sim.tickNumber;
-  }
-  if (card.id === "stone-golem") {
-    expect(tower.hp).toBe(0);
-    expect(sim.tickNumber - firstHit).toBeGreaterThanOrEqual(secondsToTicks(20));
-  } else expect(tower.hp).toBeGreaterThan(0);
-});
+it.each(cards.filter((c) => c.type === "unit"))(
+  "одна карта «$name» у моста против полной боковой башни",
+  (card) => {
+    const sim = new Simulation(new ArenaGrid());
+    const tower = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
+    sim.players.player.hand[0] = card;
+    const handIndex = 0;
+    sim.tick([
+      {
+        type: "play_card",
+        side: "player",
+        tick: 0,
+        handIndex,
+        pos: cellCenter({ col: 3, row: 14 }),
+      },
+    ]);
+    expect(sim.units).toHaveLength(card.count);
+    let firstHit = 0;
+    while (sim.units.length && tower.hp > 0 && !sim.match.result) {
+      sim.tick();
+      if (!firstHit && tower.hp < tower.maxHp) firstHit = sim.tickNumber;
+    }
+    if (card.id === "stone-golem") {
+      expect(tower.hp).toBe(0);
+      expect(sim.tickNumber - firstHit).toBeGreaterThanOrEqual(secondsToTicks(20));
+    } else expect(tower.hp).toBeGreaterThan(0);
+  },
+);

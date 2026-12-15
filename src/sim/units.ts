@@ -1,12 +1,22 @@
-import { attack, createTower, nearestEnemy, type Fighter, type Tower } from "./combat";
-import { BattleGrid, distanceSquared, path, route, type Route } from "./navigation";
+import { attack, canHit, createTower, nearestEnemy, type Fighter, type Tower } from "./combat";
+import {
+  BattleGrid,
+  distanceSquared,
+  path,
+  pathTo,
+  approach,
+  route,
+  type Route,
+} from "./navigation";
 import { Match } from "./match";
-import { PlayerCards, type Card } from "./cards";
+import { matchDeck, PlayerCards, type UnitCard, type Movement } from "./cards";
 import { ArenaGrid, cellCenter, simToCell, type Side, type SimPos } from "../shared/grid";
-import { SeededRandom, TICK_RATE, type GameCommand } from "./core";
+import { construct, structureDistance, type Building, type Spell } from "./structures";
+import { secondsToTicks, SeededRandom, TICK_RATE, type GameCommand } from "./core";
 
 export interface Unit extends Fighter {
-  readonly card: Card;
+  readonly card: UnitCard;
+  readonly movement: Movement;
   readonly member: number;
   readonly speed: number;
   readonly aggroRadius: number;
@@ -15,6 +25,7 @@ export interface Unit extends Fighter {
 
 interface MovingUnit extends Unit {
   plan: Route;
+  revision: number;
   pursuit?: { id: number; col: number; row: number };
 }
 
@@ -24,13 +35,31 @@ function chase(grid: BattleGrid, unit: MovingUnit, target: Unit): void {
   const prev = unit.pursuit;
   if (!prev || prev.id !== target.id || prev.col !== goal.col || prev.row !== goal.row) {
     const start = simToCell(unit.pos, grid.cfg)!;
-    const points = path(grid, start, goal, unit.side).map((cell) => cellCenter(cell, grid.cfg));
-    points.push(target.pos);
+    const cells =
+      unit.movement === "air"
+        ? []
+        : target.movement === "air"
+          ? pathTo(
+              grid,
+              start,
+              (c) => distanceSquared(cellCenter(c, grid.cfg), target.pos) <= unit.attackRadius ** 2,
+              unit.side,
+            )
+          : path(grid, start, goal, unit.side);
+    if (!cells.length && unit.movement === "ground" && target.movement === "air") cells.push(start);
+    const points = cells.map((c) => cellCenter(c, grid.cfg));
+    if (
+      unit.movement === "air" ||
+      (target.movement === "ground" &&
+        (cells.length || (start.col === goal.col && start.row === goal.row)))
+    )
+      points.push(target.pos);
     unit.plan = { points, next: 0, target: undefined };
     unit.pursuit = { id: target.id, ...goal };
   }
   const plan = unit.plan;
-  plan.points[plan.points.length - 1] = target.pos;
+  if (plan.points.length && (unit.movement === "air" || target.movement === "ground"))
+    plan.points[plan.points.length - 1] = target.pos;
   advance(unit);
 }
 
@@ -56,6 +85,14 @@ function advance(unit: MovingUnit): void {
 
 export class Simulation {
   private active: MovingUnit[] = [];
+  private placed: Building[] = [];
+  private pending: Spell[] = [];
+  get buildings(): readonly Readonly<Building>[] {
+    return this.placed;
+  }
+  get spells(): readonly Spell[] {
+    return this.pending;
+  }
   readonly match = new Match();
   private nextId = 1;
   readonly grid: BattleGrid;
@@ -63,7 +100,8 @@ export class Simulation {
   readonly players: Record<Side, PlayerCards>;
   constructor(grid: ArenaGrid, seed = 36) {
     const random = new SeededRandom(seed);
-    this.players = { player: new PlayerCards(random), enemy: new PlayerCards(random) };
+    const deck = matchDeck(random);
+    this.players = { player: new PlayerCards(random, deck), enemy: new PlayerCards(random, deck) };
     this.grid = new BattleGrid(grid.cfg);
     this.defenses = this.grid.towers.map((slot) => createTower(slot, this.nextId++, grid.cfg));
   }
@@ -79,7 +117,7 @@ export class Simulation {
     return this.match.tick;
   }
 
-  private summon(card: Card, side: Side, origin: SimPos): void {
+  private summon(card: UnitCard, side: Side, origin: SimPos): void {
     for (let member = 0; member < card.count; member++) {
       this.active.push({
         id: this.nextId++,
@@ -91,7 +129,8 @@ export class Simulation {
         readyAt: 0,
         pos: origin,
         previous: origin,
-        plan: route(this.grid, origin, side),
+        revision: this.grid.revision,
+        plan: route(this.grid, origin, side, card.unit.movement === "air"),
       });
     }
   }
@@ -100,21 +139,39 @@ export class Simulation {
     if (this.match.result) return;
     for (const { tick, side, pos, handIndex } of commands) {
       if (tick !== this.tickNumber) continue;
-      const cell = simToCell(pos, this.grid.cfg);
-      if (!cell || !this.grid.canPlaceUnit(cell, side)) continue;
-      const card = this.players[side].play(handIndex);
-      if (card) this.summon(card, side, cellCenter(cell, this.grid.cfg));
+      const player = this.players[side];
+      const selected = player.hand[handIndex];
+      if (!selected || !this.grid.canPlay(selected, pos, side)) continue;
+      const card = player.play(handIndex);
+      if (!card) continue;
+      if (card.type === "spell") {
+        this.pending.push({
+          id: this.nextId++,
+          side,
+          pos,
+          effect: card.spell,
+          detonateAt: this.tickNumber + secondsToTicks(card.spell.delaySeconds),
+        });
+      } else {
+        const cell = simToCell(pos, this.grid.cfg)!;
+        if (card.type === "building")
+          this.placed.push(construct(this.grid, card, this.nextId++, side, cell, this.tickNumber));
+        else this.summon(card, side, cellCenter(cell, this.grid.cfg));
+      }
     }
-    // Башни получили первые ID. Урон применяется сразу, погибшие пропускают ход.
-    for (const tower of this.defenses) {
-      if (tower.hp === 0 || !tower.enabled || tower.readyAt > this.tickNumber) continue;
-      const enemy = nearestEnemy(tower, this.active, tower.attackRadius);
-      if (enemy) attack(tower, enemy, this.tickNumber);
-    }
+    for (const tower of this.defenses) if (tower.enabled) this.shoot(tower);
+    // Два массива упорядочены по ID. Объединяем ходы без пересортировки.
+    let i = 0;
     for (const unit of this.active) {
+      while (i < this.placed.length && this.placed[i]!.id < unit.id) this.shoot(this.placed[i++]!);
       if (unit.hp > 0) this.act(unit);
       if (this.match.result) break;
     }
+    if (!this.match.result) {
+      while (i < this.placed.length) this.shoot(this.placed[i++]!);
+      this.endOfTick();
+    }
+    this.placed = this.placed.filter((b) => b.hp > 0);
     this.active = this.active.filter((unit) => unit.hp > 0);
     if (!this.match.result) {
       this.players.player.regenerate(this.match.doubleMana);
@@ -123,35 +180,113 @@ export class Simulation {
     this.match.finishTick(this.defenses);
   }
 
-  private act(unit: MovingUnit): void {
+  private shoot(source: Fighter) {
+    if (source.hp <= 0 || source.readyAt > this.tickNumber) return;
+    const enemy = nearestEnemy(source, this.active, source.attackRadius);
+    if (enemy) attack(source, enemy, this.tickNumber);
+  }
+
+  private endOfTick() {
+    const now = this.tickNumber + 1;
+    for (const b of this.placed) {
+      if (b.hp <= 0) continue;
+      const age = now - b.born;
+      // Разность целых накопленных потерь исключает дрейф и учитывает урон в бою.
+      const decay = (t: number) => Math.floor((b.maxHp * t) / b.lifetime);
+      b.hp = Math.max(0, b.hp - (decay(age) - decay(age - 1)));
+      if (!b.hp) this.grid.occupy(b.area, false);
+    }
+    const due = this.pending;
+    this.pending = due.filter((s) => s.detonateAt > now);
+    for (const spell of due) {
+      if (spell.detonateAt !== now) continue;
+      const { effect, pos, side } = spell;
+      const radius = effect.radius ** 2;
+      for (const tower of this.defenses) {
+        if (tower.side === side || !tower.hp || structureDistance(pos, tower) > radius) continue;
+        tower.hp = Math.max(0, tower.hp - Math.round(effect.damage * effect.towerMultiplier));
+        this.hitStructure(tower);
+        if (this.match.result) return;
+      }
+      for (const unit of this.active)
+        if (unit.side !== side && distanceSquared(pos, unit.pos) <= radius)
+          unit.hp = Math.max(0, unit.hp - effect.damage);
+      for (const b of this.placed)
+        if (b.side !== side && b.hp && structureDistance(pos, b) <= radius) {
+          b.hp = Math.max(0, b.hp - effect.damage);
+          this.hitStructure(b);
+        }
+    }
+  }
+
+  private hitStructure(target: Tower | Building) {
+    if (!("slot" in target)) {
+      if (!target.hp) this.grid.occupy(target.area, false);
+      return;
+    }
+    target.enabled = true;
+    if (target.hp) return;
+    this.grid.destroy(target.slot);
+    this.match.destroyed(target);
+    if (target.slot.kind === "side") {
+      const king = this.defenses.find((t) => t.side === target.side && t.slot.kind === "king");
+      if (king) king.enabled = true;
+    }
+  }
+
+  private act(unit: MovingUnit) {
     unit.previous = unit.pos;
+    const air = unit.movement === "air";
+    const changed = unit.revision !== this.grid.revision;
+    unit.revision = this.grid.revision;
+    if (changed) {
+      unit.pursuit = undefined;
+      unit.plan = { target: undefined, points: [], next: 0 };
+    }
     const enemy = unit.card.target === "any" && nearestEnemy(unit, this.active, unit.aggroRadius);
     const range = unit.attackRadius ** 2;
     if (enemy) {
       if (distanceSquared(unit.pos, enemy.pos) <= range) attack(unit, enemy, this.tickNumber);
       else chase(this.grid, unit, enemy);
+
       return;
     }
-    if (unit.pursuit || (unit.plan.target && !this.grid.standing(unit.plan.target))) {
+    if (!canHit(unit, "ground")) return;
+    if (!unit.plan.target || unit.pursuit) {
       unit.pursuit = undefined;
-      unit.plan = route(this.grid, unit.pos, unit.side);
+      unit.plan = route(this.grid, unit.pos, unit.side, air);
     }
     const tower = this.defenses.find((t) => t.slot === unit.plan.target);
-    if (!tower) return;
-    if (!tower.cells.some((cell) => distanceSquared(unit.pos, cell) <= range)) {
+    let target: Tower | Building | undefined = tower;
+    if (this.placed.length) {
+      let best = tower ? structureDistance(unit.pos, tower) : Infinity;
+      for (const b of this.placed) {
+        if (b.side === unit.side || !b.hp) continue;
+        const d = structureDistance(unit.pos, b);
+        if (d < best) {
+          target = b;
+          best = d;
+        }
+      }
+      if (target && "area" in target && unit.plan.buildingId !== target.id) {
+        const start = simToCell(unit.pos, this.grid.cfg)!;
+        const points = air
+          ? [target.pos]
+          : approach(this.grid, start, target.area, unit.side).map((c) =>
+              cellCenter(c, this.grid.cfg),
+            );
+        unit.plan = { target: tower?.slot, buildingId: target.id, points, next: 0 };
+      } else if (target === tower && unit.plan.buildingId !== undefined) {
+        unit.plan = route(this.grid, unit.pos, unit.side, air);
+      }
+    }
+    if (!target) return;
+    if (structureDistance(unit.pos, target) > range) {
       advance(unit);
       return;
     }
     if (unit.readyAt > this.tickNumber) return;
-    attack(unit, tower, this.tickNumber);
-    tower.enabled = true;
-    if (tower.hp === 0) {
-      this.grid.destroy(tower.slot);
-      this.match.destroyed(tower);
-      if (tower.slot.kind === "side") {
-        const king = this.defenses.find((t) => t.side === tower.side && t.slot.kind === "king");
-        if (king) king.enabled = true;
-      }
-    }
+    attack(unit, target, this.tickNumber);
+    this.hitStructure(target);
   }
 }

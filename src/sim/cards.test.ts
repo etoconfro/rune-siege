@@ -5,6 +5,11 @@ import { cards } from "./cards";
 import type { GameCommand } from "./core";
 
 const grid = new ArenaGrid();
+function withOriginalHand() {
+  const sim = new Simulation(grid);
+  for (const p of Object.values(sim.players)) p.hand.splice(0, 4, ...cards.slice(0, 4));
+  return sim;
+}
 function play(
   sim: Simulation,
   id: string,
@@ -27,7 +32,7 @@ function advance(sim: Simulation, n: number) {
 }
 
 it("даёт обеим сторонам по мане каждые 56 тиков до 10", () => {
-  const sim = new Simulation(grid);
+  const sim = withOriginalHand();
   for (let tick = 0; tick <= 400; tick++) {
     const expected = Math.min(10, 5 + Math.floor(tick / 56));
     expect(sim.players.player.mana).toBe(expected);
@@ -37,7 +42,7 @@ it("даёт обеим сторонам по мане каждые 56 тико�
 });
 
 it("не списывает ману и не меняет руку при ошибке, проверяет остаток в том же тике", () => {
-  const sim = new Simulation(grid);
+  const sim = withOriginalHand();
   const player = sim.players.player;
   const command = play(sim, "stone-golem");
   const before = structuredClone(player);
@@ -57,14 +62,21 @@ it("не списывает ману и не меняет руку при оши
 });
 
 it("заменяет только сыгранный слот и возвращает карту после четырёх следующих ходов", () => {
-  const sim = new Simulation(grid);
+  const sim = withOriginalHand();
   const p = sim.players.player;
   const initial = [...p.hand];
   const queue = [...p.deck, initial[1]!];
+  let i = 0;
   for (const next of queue) {
+    const command: GameCommand = {
+      type: "play_card",
+      side: "player",
+      tick: sim.tickNumber,
+      handIndex: 1,
+      pos: cellCenter({ col: 6 + i++ * 2, row: 10 }),
+    };
     const played = p.hand[1]!;
-    const command = play(sim, played.id, "player", 0);
-    sim.tick([{ ...command, handIndex: 1 }]);
+    sim.tick([command]);
     expect(p.hand).toEqual([initial[0], next, ...initial.slice(2)]);
     expect(p.deck).toHaveLength(4);
     expect(p.deck.at(-1)).toEqual(played);
@@ -72,20 +84,22 @@ it("заменяет только сыгранный слот и возвращ�
   }
 });
 
-it("перемешивает две копии каждой карты воспроизводимо для обеих сторон", () => {
+it("перемешивает семь карт и один повтор воспроизводимо для обеих сторон", () => {
   const deal = (seed: number) => new Simulation(grid, seed).players;
   expect(deal(73)).toEqual(deal(73));
   expect(deal(73)).not.toEqual(deal(74));
-  for (const p of Object.values(deal(73))) {
+  const { player, enemy } = deal(73);
+  const ids = (p: typeof player) => [...p.hand, ...p.deck].map((c) => c.id).sort();
+  expect(ids(player)).toEqual(ids(enemy));
+  for (const p of [player, enemy]) {
     expect(p.hand).toHaveLength(4);
     expect(p.deck).toHaveLength(4);
-    for (const c of cards)
-      expect([...p.hand, ...p.deck].filter((x) => x.id === c.id)).toHaveLength(2);
+    expect(new Set([...p.hand, ...p.deck].map((c) => c.id)).size).toBe(cards.length);
   }
 });
 
 it("призывает четыре крысы за две маны", () => {
-  const sim = new Simulation(grid);
+  const sim = withOriginalHand();
   sim.tick([play(sim, "rat-pack")]);
   expect(new Set(sim.units.map((u) => u.id)).size).toBe(4);
   expect(sim.units.every((u) => u.card.id === "rat-pack")).toBe(true);
@@ -93,7 +107,7 @@ it("призывает четыре крысы за две маны", () => {
 });
 
 it("голем проходит мимо стража без ответного удара и атакует башню", () => {
-  const sim = new Simulation(grid);
+  const sim = withOriginalHand();
   sim.tick([play(sim, "stone-golem"), play(sim, "rune-guard", "enemy")]);
   const [golem, guard] = sim.units;
   advance(sim, 100);
@@ -107,7 +121,7 @@ it("голем проходит мимо стража без ответного 
 it.each(["player", "enemy"] as const)(
   "открывает %s только четыре ряда на линии павшей башни",
   (side) => {
-    const sim = new Simulation(grid);
+    const sim = withOriginalHand();
     const tower = sim.towers.find((t) => t.side !== side && t.slot.lane === "left")!;
     const row = side === "player" ? 17 : 14;
     const direction = side === "player" ? 1 : -1;

@@ -301,3 +301,12 @@ h2 {
   -webkit-text-stroke: 2px #101724;
   paint-order: stroke fill;
 }
+.card[data-id="griffin"] {
+  background: linear-gradient(#367696, #192f57);
+}
+.card[data-id="rune-obelisk"] {
+  background: linear-gradient(#645096, #32224c);
+}
+.card[data-id="fire-rune"] {
+  background: linear-gradient(#b94722, #562023);
+}

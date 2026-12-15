@@ -1,7 +1,8 @@
+import type { Card } from "./sim/cards";
 import { Simulation } from "./sim/units";
 import { TICK_RATE, type GameCommand } from "./sim/core";
 import { ArenaView } from "./render/arenaView";
-import { ArenaGrid, cellCenter } from "./shared/grid";
+import { ArenaGrid, worldToSim } from "./shared/grid";
 import { Bot, botState } from "./ai/bot";
 import { mountHand } from "./hand";
 
@@ -48,9 +49,14 @@ try {
   const view = new ArenaView(canvas, grid);
   const toggle = document.querySelector("input")!;
   toggle.onchange = () => view.setShowPlacement(toggle.checked);
+  let dragging: Card | null = null;
   const updateHand = mountHand(
     sim.players.player,
-    (on) => view.setShowPlacement(on || toggle.checked),
+    (card) => {
+      dragging = card;
+      if (!card) info.textContent = "Перетащите карту на поле";
+      view.setShowPlacement(!!card || toggle.checked, card);
+    },
     (handIndex, x, y) => {
       const hit = view.pick(x, y);
       if (!match.result && hit)
@@ -59,17 +65,23 @@ try {
           tick: sim.tickNumber,
           side: "player",
           handIndex,
-          pos: cellCenter(hit.cell, grid.cfg),
+          pos: worldToSim(hit.world),
         });
     },
   );
   updateHand();
 
   window.addEventListener("pointermove", (e) => {
-    const cell = view.pick(e.clientX, e.clientY)?.cell;
-    view.setHovered(cell ?? null);
+    const hit = view.pick(e.clientX, e.clientY);
+    const cell = hit?.cell;
+    const valid =
+      hit &&
+      (dragging
+        ? grid.canPlay(dragging, worldToSim(hit.world), "player")
+        : grid.canPlaceUnit(hit.cell, "player"));
+    view.setHovered(hit);
     info.textContent = cell
-      ? `Клетка ${cell.col}, ${cell.row} · ${grid.terrainAt(cell)} · ${grid.canPlaceUnit(cell, "player") ? "можно ставить" : "нельзя ставить"}`
+      ? `Клетка ${cell.col}, ${cell.row} · ${grid.terrainAt(cell)} · ${valid ? "можно ставить" : "нельзя ставить"}`
       : "Перетащите карту на поле";
   });
 
@@ -90,7 +102,13 @@ try {
       updateHand();
       updateScore();
     }
-    view.render(sim.units, sim.towers, match.result ? 1 : elapsed / step);
+    view.render(
+      sim.units,
+      sim.towers,
+      sim.buildings,
+      sim.spells,
+      match.result ? 1 : elapsed / step,
+    );
     if (!match.result) requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
