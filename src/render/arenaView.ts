@@ -296,12 +296,16 @@ export class ArenaView {
   snap(hit: CellPick): CellPick | null {
     const card = this.selected;
     if (!card || card.type === "spell") return hit;
-    if (this.placementSet.has(this.index(hit.cell))) return hit;
+    if (this.placementSet.has(this.index(hit.cell))) {
+      const center = cellToWorld(hit.cell, this.grid.cfg);
+      return { cell: hit.cell, world: new THREE.Vector3(center.x, 0, center.z) };
+    }
     const point = nearestAllowed(
       { x: hit.world.x, z: hit.world.z },
       this.placementCenters,
       this.grid.cfg.cellSize,
-      card.type === "building",
+      // Бойцы и здания встают ровно по клеткам: призрак прыгает с клетки на клетку.
+      true,
     );
     if (!point) return null;
     const world = new THREE.Vector3(point.x, 0, point.z);
@@ -542,6 +546,7 @@ export class ArenaView {
       this.resize();
     this.effects(spells);
     const now = performance.now();
+    this.adapt(now);
     this.terrain.update(now / 1000);
     this.flagTime.value = now / 1000;
     this.runQueue(now);
@@ -813,13 +818,13 @@ export class ArenaView {
         flash(pawn.flash, hit * 0.75);
         pawn.flashing = hit > 0;
       }
-      const ring = rat ? 0.4 : golem ? 1.1 : 0.78;
+      const ring = rat ? 0.5 : golem ? 0.98 : 0.72;
       this.indicators.ring(root.position, unit.side, ring);
       // Тень под бойцом: в прыжке и падении она меньше, чем на земле.
       const height = air ? 0 : root.position.y;
       this.indicators.shadow(
         root.position,
-        (air ? 0.85 : rat ? 0.5 : golem ? 1.35 : 0.8) / (1 + height * 0.35),
+        (air ? 0.8 : rat ? 0.6 : golem ? 1.18 : 0.74) / (1 + height * 0.35),
         air,
       );
       // Время появления: кольцо на земле заполняется, пока боец готовится.
@@ -836,8 +841,8 @@ export class ArenaView {
         this.indicators.health(
           root.position,
           unit.hp / unit.maxHp,
-          rat ? 1.1 : golem ? 4.3 : air ? 2.28 : 3.57,
-          rat ? 0.84 : golem ? 2.35 : 1.75,
+          rat ? 1.4 : golem ? 3.65 : air ? 2.2 : 3.0,
+          rat ? 0.84 : golem ? 2.1 : 1.55,
           unit.side,
           this.trail(unit.id, unit.hp / unit.maxHp, pawn.hitAt, now, delta),
         );
@@ -1215,13 +1220,44 @@ export class ArenaView {
   }
 
   private readonly size = { w: 0, h: 0, dpr: 0 };
+  private quality = 1;
+  private frames = 0;
+  private framesFrom = 0;
+  private smoothSince = 0;
+  /** Следит за частотой кадров: если не успеваем, уменьшаем число пикселей. */
+  private adapt(now: number) {
+    if (!this.framesFrom || document.hidden) {
+      this.framesFrom = now;
+      this.frames = 0;
+      return;
+    }
+    this.frames++;
+    const span = now - this.framesFrom;
+    if (span < 1500) return;
+    const frame = span / this.frames;
+    this.framesFrom = now;
+    this.frames = 0;
+    if (frame > 21 && this.quality > 0.5) {
+      this.quality = Math.max(0.5, this.quality - 0.15);
+      this.smoothSince = now;
+      this.resize();
+    } else if (frame < 15 && this.quality < 1 && now - this.smoothSince > 8000) {
+      this.quality = Math.min(1, this.quality + 0.1);
+      this.smoothSince = now;
+      this.resize();
+    } else if (frame >= 15) this.smoothSince = now;
+  }
+
   private resize(): void {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     Object.assign(this.size, { w, h, dpr: window.devicePixelRatio });
-    // Чёткая картинка на телефонах: до 3 пикселей на точку, но не больше ~4 млн пикселей.
-    const budget = Math.sqrt(4_000_000 / Math.max(1, w * h));
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 3, Math.max(1, budget)));
+    // Чёткая картинка на телефонах, но не больше ~2,5 млн пикселей. quality снижается сам,
+    // если кадры не успевают (см. adapt): плавность важнее резкости.
+    const budget = Math.sqrt(2_500_000 / Math.max(1, w * h));
+    this.renderer.setPixelRatio(
+      Math.max(1, Math.min(window.devicePixelRatio, 2.5, budget) * this.quality),
+    );
     this.renderer.setSize(w, h, false);
 
     const { width, height } = this.grid.cfg;

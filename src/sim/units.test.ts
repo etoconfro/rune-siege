@@ -21,16 +21,41 @@ function spawn(cell: GridPos, side: Side = "player"): GameCommand {
   return { type: "play_card", tick: 0, side, handIndex: 0, pos: cellCenter(cell) };
 }
 
-it("отклоняет размещение на башне, реке, мосту, чужой половине и команду другого тика", () => {
+it.each([
+  { col: 3, row: 5 },
+  { col: 0, row: 15 },
+  { col: 3, row: 16 },
+  { col: 4, row: 18 },
+  { col: 9, row: 2 },
+])("с башни, реки, моста и чужой половины (%o) боец встаёт в ближайшую клетку", (target) => {
   const sim = groundBattle(grid);
-  sim.tick([
-    spawn({ col: 3, row: 5 }),
-    spawn({ col: 0, row: 15 }),
-    spawn({ col: 3, row: 16 }),
-    spawn({ col: 4, row: 18 }),
-    { ...spawn({ col: 4, row: 10 }), tick: 1 },
-  ]);
+  sim.tick([spawn(target)]);
+  expect(sim.units).toHaveLength(1);
+  const cell = simToCell(sim.units[0]!.pos)!;
+  expect(grid.canPlaceUnit(cell, "player")).toBe(true);
+  const distance = (c: GridPos) => (c.col - target.col) ** 2 + (c.row - target.row) ** 2;
+  const nearest = Math.min(...grid.placementCells("player").map(distance));
+  expect(distance(cell)).toBe(nearest);
+});
+
+it("игнорирует команду другого тика", () => {
+  const sim = groundBattle(grid);
+  sim.tick([{ ...spawn({ col: 4, row: 10 }), tick: 1 }]);
   expect(sim.units).toHaveLength(0);
+});
+
+it("бойца можно поставить поверх своего — они расступаются", () => {
+  const sim = groundBattle(grid);
+  sim.tick([spawn({ col: 4, row: 10 })]);
+  sim.players.player.mana = 10;
+  sim.players.player.hand[0] = cards.find((c) => c.id === "rune-guard")!;
+  sim.tick([{ ...spawn({ col: 4, row: 10 }), tick: 1 }]);
+  expect(sim.units).toHaveLength(2);
+  for (let i = 0; i < 6; i++) sim.tick();
+  const [a, b] = sim.units;
+  expect(Math.hypot(a!.pos.x - b!.pos.x, a!.pos.y - b!.pos.y)).toBeGreaterThan(
+    (a!.radius + b!.radius) * 0.9,
+  );
 });
 
 it("за секунду проходит заданное расстояние без потерь на границах клеток", () => {

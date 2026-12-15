@@ -49,7 +49,7 @@ it("не списывает ману и не меняет руку при оши
   sim.tick([
     { ...command, handIndex: 4 },
     { ...command, handIndex: -1 },
-    play(sim, "rat-pack", "player", 17),
+    { ...play(sim, "rat-pack"), tick: sim.tickNumber + 1 },
   ]);
   expect(player).toEqual(before);
   sim.tick([play(sim, "stone-golem"), play(sim, "rat-pack")]);
@@ -125,7 +125,7 @@ it.each(["player", "enemy"] as const)(
     const tower = sim.towers.find((t) => t.side !== side && t.slot.lane === "left")!;
     const row = side === "player" ? 17 : 14;
     const direction = side === "player" ? 1 : -1;
-    sim.tick([play(sim, "rune-guard", side, row), play(sim, "stone-golem", side)]);
+    sim.tick([play(sim, "stone-golem", side)]);
     expect(sim.units).toHaveLength(1);
     while (tower.hp > 0 && sim.units.length && !sim.match.result) {
       expect(sim.grid.canPlaceUnit({ col: 3, row }, side)).toBe(false);

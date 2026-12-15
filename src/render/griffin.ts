@@ -223,12 +223,14 @@ export class GriffinActor {
       tip.position.x = 0.7;
       const outer = new THREE.Mesh(cached("outer", outerWing), material);
       inner.castShadow = outer.castShadow = true;
+      // Крылья — тонкие пластины: обводка «оболочкой» дала бы тёмный двойник.
+      inner.userData.noOutline = outer.userData.noOutline = true;
       tip.add(outer);
       shoulder.add(inner, tip);
       this.pose.add(shoulder);
       this.wings.push({ shoulder, tip, sign });
     }
-    this.pose.scale.setScalar(1.2);
+    this.pose.scale.setScalar(1.05);
     this.body.add(this.pose);
   }
 

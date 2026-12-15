@@ -28,10 +28,10 @@ function advance(sim: Simulation, ticks: number) {
 
 it("грифон призывается только на своей земле и пересекает реку вдали от мостов", () => {
   const sim = battle();
-  sim.tick([play(sim, "griffin", 8, 16), play(sim, "griffin", 8, 17)]);
-  expect(sim.units).toHaveLength(0);
-  sim.tick([play(sim, "griffin", 8, 14)]);
+  // С реки грифон встаёт на ближайшую свою клетку.
+  sim.tick([play(sim, "griffin", 8, 16)]);
   const flyer = sim.units[0]!;
+  expect(simToCell(flyer.pos)).toEqual({ col: 8, row: 14 });
   const terrain = [];
   for (let i = 0; i < 80; i++) {
     terrain.push(sim.grid.terrainAt(simToCell(flyer.pos)!));
@@ -55,23 +55,40 @@ it.each(["rune-guard", "rat-pack", "stone-golem", "crossbowman", "griffin"])(
   },
 );
 
-it("обелиск занимает четыре клетки, не пересекается с башней и исчезает ровно через 30 с", () => {
+it.each([
+  [1, 3],
+  [3, 14],
+  [17, 8],
+  [8, 20],
+])("обелиск с недопустимого места (%i, %i) встаёт рядом на свою землю", (col, row) => {
   const sim = battle();
-  sim.tick([
-    play(sim, "rune-obelisk", 1, 3),
-    play(sim, "rune-obelisk", 3, 14),
-    play(sim, "rune-obelisk", 17, 8),
-  ]);
-  expect(sim.buildings).toHaveLength(0);
+  sim.tick([play(sim, "rune-obelisk", col, row)]);
+  expect(sim.buildings).toHaveLength(1);
+  const fresh = new ArenaGrid();
+  for (const pos of sim.buildings[0]!.cells) {
+    const cell = simToCell(pos)!;
+    expect(cell.row).toBeLessThan(15);
+    expect(fresh.terrainAt(cell)).toBe("ground");
+  }
+});
+
+it("обелиск поверх другого встаёт рядом, не пересекаясь", () => {
+  const sim = battle();
+  sim.tick([play(sim, "rune-obelisk", 3, 10)]);
+  sim.players.player.mana = 5;
+  sim.tick([play(sim, "rune-obelisk", 4, 11)]);
+  expect(sim.buildings).toHaveLength(2);
+  const [a, b] = sim.buildings.map((x) => x.cells.map((p) => `${p.x},${p.y}`));
+  expect(a!.filter((c) => b!.includes(c))).toEqual([]);
+});
+
+it("обелиск занимает четыре клетки и исчезает ровно через 30 с", () => {
+  const sim = battle();
   sim.tick([play(sim, "rune-obelisk", 3, 10)]);
   const b = sim.buildings[0]!;
   expect(b.cells).toHaveLength(4);
-  sim.players.player.mana = 5;
-  sim.tick([play(sim, "rune-obelisk", 4, 11)]);
-  expect(sim.players.player.mana).toBe(5);
-  expect(sim.buildings).toHaveLength(1);
   for (const pos of b.cells) expect(sim.grid.isWalkable(simToCell(pos)!)).toBe(false);
-  advance(sim, 298);
+  advance(sim, 299);
   expect(b.hp).toBe(b.maxHp / 2);
   advance(sim, 299);
   expect(b.hp).toBeGreaterThan(0);
