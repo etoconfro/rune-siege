@@ -125,7 +125,10 @@ it("в овертайме второй юнит того же тика уже н
   const sim = new Simulation(grid);
   for (let i = 0; i < 3600; i++) sim.tick();
   const golem = sim.players.player.hand.find((c) => c.id === "stone-golem")!;
-  const lethal = { ...golem, unit: { ...golem.unit, damage: 1000 } };
+  const lethal = {
+    ...golem,
+    unit: { ...golem.unit, damage: Math.max(...sim.towers.map((t) => t.maxHp)) },
+  };
   const commands = (["player", "enemy"] as const).map((side) => {
     sim.players[side].hand[0] = lethal;
     return {

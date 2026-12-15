@@ -100,7 +100,7 @@ it("голем проходит мимо стража без ответного 
   expect(golem!.hp).toBeLessThan(golem!.maxHp);
   expect(guard!.hp).toBe(guard!.maxHp);
   expect(golem!.readyAt).toBe(0);
-  advance(sim, 60);
+  while (golem!.readyAt === 0 && golem!.hp > 0 && !sim.match.result) sim.tick();
   expect(sim.towers.some((t) => t.side === "enemy" && t.hp < t.maxHp)).toBe(true);
 });
 
@@ -113,7 +113,7 @@ it.each(["player", "enemy"] as const)(
     const direction = side === "player" ? 1 : -1;
     sim.tick([play(sim, "rune-guard", side, row), play(sim, "stone-golem", side)]);
     expect(sim.units).toHaveLength(1);
-    while (tower.hp > 0 && sim.tickNumber < 500) {
+    while (tower.hp > 0 && sim.units.length && !sim.match.result) {
       expect(sim.grid.canPlaceUnit({ col: 3, row }, side)).toBe(false);
       sim.tick();
     }

@@ -9,6 +9,7 @@ import {
   type Side,
 } from "../shared/grid";
 import { SeededRandom, secondsToTicks, type GameCommand } from "../sim/core";
+import { distanceSquared } from "../sim/navigation";
 import type { Card } from "../sim/cards";
 import type { Simulation } from "../sim/units";
 
@@ -55,7 +56,16 @@ export class Bot {
     const side = this.side;
     if (state.finished) return [];
     const threat = units.find(
-      (u) => u.side !== side && grid.isOwnHalf(simToCell(u.pos, grid.cfg)!, side),
+      (u) =>
+        u.side !== side &&
+        grid.isOwnHalf(simToCell(u.pos, grid.cfg)!, side) &&
+        // Не тратим всю ману на угрозу, уже находящуюся под огнём.
+        !units.some(
+          (d) =>
+            d.side === side &&
+            d.card.target === "any" &&
+            distanceSquared(d.pos, u.pos) <= d.attackRadius ** 2,
+        ),
     );
     const pick = (...ids: string[]) => {
       for (const id of ids) {
@@ -67,7 +77,12 @@ export class Bot {
     // Проверяем цель, руку и доступность карты заново на тике ответа.
     let index = -1;
     if (threat?.card.id === "rat-pack") index = pick("rune-guard", "crossbowman", "rat-pack");
-    else if (threat || this.supportLane) index = pick("crossbowman", "rat-pack", "rune-guard");
+    // Голем принимает выстрелы арбалетчика на себя и идёт в контратаку.
+    else if (threat?.card.id === "crossbowman")
+      index = pick("stone-golem", "rune-guard", "rat-pack", "crossbowman");
+    else if (threat) index = pick("crossbowman", "rat-pack", "rune-guard");
+    else if (this.supportLane)
+      index = hand.findIndex((card) => card.target === "any" && card.cost <= mana);
     else if (mana >= rules.attackMana)
       index = pick("stone-golem", "rune-guard", "crossbowman", "rat-pack");
     if (index < 0) {
@@ -81,6 +96,13 @@ export class Bot {
     if (tick < this.pending.at) return [];
     this.pending = undefined;
     const back = side === "enemy" ? 1 : -1;
+    if (!threat && this.supportLane) {
+      // Выбираем поддержку только в момент хода, не расходуя случайные числа на каждом тике.
+      const options = hand.flatMap((card, i) =>
+        card.target === "any" && card.cost <= mana ? [i] : [],
+      );
+      index = options[this.random.int(options.length)]!;
+    }
     const card = hand[index]!;
     let desired: GridPos;
     if (threat) {

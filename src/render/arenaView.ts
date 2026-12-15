@@ -30,6 +30,11 @@ const HOVER_COLOR = new THREE.Color(0xffe066);
 const CAMERA_PITCH_DEG = 55;
 const VIEW_MARGIN = 1.5;
 
+function towerBarHeight(box: THREE.BoxGeometry) {
+  const { height, depth } = box.parameters;
+  return height / 2 + depth / 2 + 0.45;
+}
+
 export interface CellPick {
   cell: GridPos;
   world: THREE.Vector3;
@@ -119,6 +124,7 @@ export class ArenaView {
     TowerSlot,
     THREE.Mesh<THREE.BoxGeometry, THREE.MeshLambertMaterial>
   >();
+  private readonly labels = new Map<TowerSlot, HTMLSpanElement>();
   private readonly meshes = new Map<number, THREE.Mesh>();
 
   private readonly plane = new THREE.PlaneGeometry(1, 1);
@@ -169,10 +175,18 @@ export class ArenaView {
       const box = this.towers.get(slot);
       if (!box) continue;
       if (tower.hp > 0) {
-        const { height, depth, width } = box.geometry.parameters;
-        this.health(box, tower.hp / tower.maxHp, height / 2 + depth / 2 + 0.45, width);
+        this.health(
+          box,
+          tower.hp / tower.maxHp,
+          towerBarHeight(box.geometry),
+          box.geometry.parameters.width,
+        );
+        const label = this.labels.get(slot)!;
+        if (label.textContent !== String(tower.hp)) label.textContent = String(tower.hp);
         continue;
       }
+      this.labels.get(slot)?.remove();
+      this.labels.delete(slot);
       this.bars.delete(box);
       this.scene.remove(box);
       box.geometry.dispose();
@@ -249,6 +263,10 @@ export class ArenaView {
       );
       box.position.set((first.x + last.x) / 2, h / 2, (first.z + last.z) / 2);
       this.towers.set(tower, box);
+      const label = document.createElement("span");
+      label.className = "tower-hp";
+      this.canvas.after(label);
+      this.labels.set(tower, label);
       this.scene.add(box);
     }
   }
@@ -277,5 +295,16 @@ export class ArenaView {
     this.camera.position.set(0, dist * Math.sin(pitch), dist * Math.cos(pitch));
     this.camera.lookAt(0, 0, 0);
     this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld();
+    // Камера неподвижна. Пересчитываем экранные позиции подписей только при изменении размера.
+    const rect = this.canvas.getBoundingClientRect();
+    for (const [slot, box] of this.towers) {
+      const point = box.position.clone();
+      point.y += towerBarHeight(box.geometry);
+      point.project(this.camera);
+      const label = this.labels.get(slot)!;
+      label.style.left = rect.left + ((point.x + 1) * rect.width) / 2 + "px";
+      label.style.top = rect.top + ((1 - point.y) * rect.height) / 2 + "px";
+    }
   }
 }

@@ -1,4 +1,4 @@
 {
-  "side": { "hp": 220, "damage": 16, "attackRadius": 6, "cooldownTicks": 20 },
-  "king": { "hp": 360, "damage": 22, "attackRadius": 6, "cooldownTicks": 20 }
+  "side": { "hp": 1400, "damage": 50, "attackRadius": 7, "cooldownTicks": 16 },
+  "king": { "hp": 2400, "damage": 60, "attackRadius": 7, "cooldownTicks": 20 }
 }
