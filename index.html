@@ -16,7 +16,25 @@
         <span class="red"><b id="enemy">0</b> ♛ Бот</span>
       </div>
       <small id="seed"></small>
-      <label><input type="checkbox" id="show-placement" /> Зона</label>
+      <div class="toggles">
+        <button
+          id="sfx-toggle"
+          class="toggle"
+          type="button"
+          aria-pressed="true"
+          aria-label="Звуки"
+          title="Звуки"
+        ></button>
+        <button
+          id="music-toggle"
+          class="toggle"
+          type="button"
+          aria-pressed="true"
+          aria-label="Музыка"
+          title="Музыка"
+        ></button>
+        <label><input type="checkbox" id="show-placement" /> Зона</label>
+      </div>
     </header>
     <canvas id="scene"></canvas>
     <footer>
