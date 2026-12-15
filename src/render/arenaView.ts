@@ -1,7 +1,7 @@
-/**
- * Техническая 3D-сцена арены: клетки, башни-заглушки, подсветка зоны размещения,
- * выбор клетки мышью/касанием. Только отображение — правила берутся из src/shared/grid.ts.
- */
+import type { Actor, Models } from "./models";
+import { Indicators } from "./indicators";
+import { landscape } from "./scenery";
+import { facing, targetPosition } from "./facing";
 import type { BattleGrid } from "../sim/navigation";
 import type { Tower } from "../sim/combat";
 import type { Card } from "../sim/cards";
@@ -17,15 +17,16 @@ import {
   simToWorld,
   worldToCell,
   type GridPos,
+  type SimPos,
   type Terrain,
 } from "../shared/grid";
 
 const TERRAIN_COLORS: Record<Terrain, number> = {
-  ground: 0x7cb35a,
-  river: 0x3d8fd6,
-  bridge: 0xa97c50,
+  ground: 0x68ac61,
+  river: 0x299cc8,
+  bridge: 0xc98a54,
   blocked: 0x333333,
-  tower: 0x8f8a80,
+  tower: 0x859061,
 };
 const PLACEMENT_TINT = new THREE.Color(0xb6f06b);
 const HOVER_COLOR = new THREE.Color(0xffe066);
@@ -34,9 +35,11 @@ const HOVER_COLOR = new THREE.Color(0xffe066);
 const CAMERA_PITCH_DEG = 55;
 const VIEW_MARGIN = 1.5;
 
-function towerBarHeight(box: THREE.BoxGeometry) {
-  const { height, depth } = box.parameters;
-  return height / 2 + depth / 2 + 0.45;
+interface Pawn {
+  root: THREE.Group;
+  actor?: Actor;
+  dying?: number;
+  readyAt: number;
 }
 
 export interface CellPick {
@@ -62,18 +65,36 @@ export class ArenaView {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly grid: BattleGrid,
+    private readonly models: Models,
   ) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.scene.background = new THREE.Color(0x1b1f2a);
+    this.scene.background = new THREE.Color(0x182b37);
 
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 1.6));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-    sun.position.set(6, 20, 10);
+    this.scene.add(new THREE.HemisphereLight(0xfff9ef, 0x94a6c0, 1.95));
+    const sun = new THREE.DirectionalLight(0xfff1cd, 1.92);
+    sun.position.set(-8, 24, 10);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    sun.castShadow = true;
+    Object.assign(sun.shadow.camera, {
+      left: -21,
+      right: 21,
+      top: 21,
+      bottom: -21,
+      near: 0.5,
+      far: 56,
+    });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.radius = 2;
+    sun.shadow.normalBias = 0.035;
+    sun.shadow.bias = -0.0003;
+    landscape(this.scene, models, grid.cfg);
     this.scene.add(sun);
 
     const { width, height } = grid.cfg;
-    const geometry = new THREE.BoxGeometry(0.94, 0.1, 0.94);
+    const geometry = new THREE.BoxGeometry(0.982, 0.1, 0.982);
     const material = new THREE.MeshLambertMaterial();
     this.tiles = new THREE.InstancedMesh(geometry, material, width * height);
     const m = new THREE.Matrix4();
@@ -88,6 +109,7 @@ export class ArenaView {
         this.baseColors[i] = new THREE.Color(TERRAIN_COLORS[terrain]);
       }
     }
+    this.tiles.receiveShadow = true;
     this.scene.add(this.tiles);
     this.aim.rotation.x = -Math.PI / 2;
     this.aim.visible = false;
@@ -95,7 +117,7 @@ export class ArenaView {
     this.scene.add(this.aim);
 
     this.placementSet = new Set(grid.placementCells("player").map((c) => this.index(c)));
-    this.addTowerPlaceholders();
+    this.addTowers();
     this.refreshColors();
 
     this.resize();
@@ -162,50 +184,15 @@ export class ArenaView {
     player: new THREE.MeshLambertMaterial({ color: 0x205aff }),
     enemy: new THREE.MeshLambertMaterial({ color: 0xff3420 }),
   };
-  private readonly towers = new Map<
-    TowerSlot,
-    THREE.Mesh<THREE.BoxGeometry, THREE.MeshLambertMaterial>
-  >();
+  private readonly towers = new Map<TowerSlot, { root: THREE.Group; bar: number }>();
   private readonly labels = new Map<TowerSlot, HTMLSpanElement>();
-  private readonly meshes = new Map<number, THREE.Mesh>();
-
-  private readonly plane = new THREE.PlaneGeometry(1, 1);
-  private readonly track = new THREE.MeshBasicMaterial({
-    color: 0x101724,
-    depthTest: false,
-    depthWrite: false,
-  });
-  private readonly fill = new THREE.MeshBasicMaterial({
-    color: 0x54ef88,
-    depthTest: false,
-    depthWrite: false,
-  });
-  private readonly bars = new Map<THREE.Mesh, THREE.Mesh>();
-
-  private health(mesh: THREE.Mesh, ratio: number, height: number, width: number): void {
-    let fill = this.bars.get(mesh);
-    if (!fill) {
-      const track = new THREE.Mesh(this.plane, this.track);
-      track.quaternion.copy(mesh.quaternion).invert().multiply(this.camera.quaternion);
-      track.position.y = height;
-      track.scale.set(width, 0.24, 1);
-      track.renderOrder = 1;
-      fill = new THREE.Mesh(this.plane, this.fill);
-      fill.renderOrder = 2;
-      track.add(fill);
-      mesh.add(track);
-      this.bars.set(mesh, fill);
-    }
-    fill.scale.set(0.94 * ratio, 0.68, 1);
-    fill.position.x = (ratio - 1) * 0.47;
-  }
-
-  private readonly shadowGeometry = new THREE.CircleGeometry(0.46, 24);
-  private readonly shadowMaterial = new THREE.MeshBasicMaterial({
-    color: 0x101422,
-    transparent: true,
-    opacity: 0.46,
-  });
+  private readonly pawns = new Map<number, Pawn>();
+  private readonly obelisks = new Map<number, THREE.Mesh>();
+  private readonly indicators = new Indicators(this.scene, this.camera);
+  private lastFrame = performance.now();
+  private readonly cube = new THREE.BoxGeometry();
+  private readonly boulder = new THREE.DodecahedronGeometry(0.7);
+  private readonly slate = new THREE.MeshLambertMaterial({ color: 0x566071 });
   private readonly wings = new THREE.ConeGeometry(0.25, 1, 4);
   private readonly stone = new THREE.CylinderGeometry(0.36, 0.78, 1.8, 4);
   private readonly crystal = new THREE.OctahedronGeometry(0.47);
@@ -265,105 +252,174 @@ export class ArenaView {
     alpha: number,
   ): void {
     this.effects(spells);
-    const live = new Set(units.map((u) => u.id));
+    const now = performance.now();
+    const delta = (now - this.lastFrame) / 1000;
+    this.lastFrame = now;
+    this.indicators.begin(units.length, towers.length + buildings.length);
+    for (const [id, mesh] of this.obelisks) {
+      if (!buildings.some((b) => b.id === id)) {
+        mesh.removeFromParent();
+        this.obelisks.delete(id);
+      }
+    }
     for (const b of buildings) {
-      live.add(b.id);
-      let mesh = this.meshes.get(b.id);
+      let mesh = this.obelisks.get(b.id);
       if (!mesh) {
         mesh = new THREE.Mesh(this.stone, this.materials[b.side]);
         mesh.rotation.y = Math.PI / 4;
-        const top = new THREE.Mesh(this.crystal, this.gold);
-        top.position.y = 1.14;
-        mesh.add(top);
+        const crystal = new THREE.Mesh(this.crystal, this.gold);
+        crystal.position.y = 1.18;
+        const base = new THREE.Mesh(this.cube, this.slate);
+        base.scale.set(1.45, 0.3, 1.45);
+        base.rotation.y = Math.PI / 4;
+        base.position.y = -0.75;
+        mesh.add(base, crystal);
+        mesh.castShadow = base.castShadow = crystal.castShadow = true;
         const w = simToWorld(b.pos);
         mesh.position.set(w.x, 0.9, w.z);
-        this.meshes.set(b.id, mesh);
+        this.obelisks.set(b.id, mesh);
         this.scene.add(mesh);
       }
-      this.health(mesh, b.hp / b.maxHp, 2.2, 2);
-    }
-    for (const [id, mesh] of this.meshes) {
-      if (live.has(id)) continue;
-      this.bars.delete(mesh);
-      this.scene.remove(mesh);
-      this.meshes.delete(id);
+      this.indicators.health(mesh.position, b.hp / b.maxHp, 2.25, 2);
     }
     for (const tower of towers) {
       const slot = tower.slot;
-      const box = this.towers.get(slot);
-      if (!box) continue;
+      const visual = this.towers.get(slot);
+      if (!visual) continue;
+      const { root, bar } = visual;
+      const label = this.labels.get(slot)!;
       if (tower.hp > 0) {
-        this.health(
-          box,
-          tower.hp / tower.maxHp,
-          towerBarHeight(box.geometry),
-          box.geometry.parameters.width,
-        );
-        const label = this.labels.get(slot)!;
+        this.indicators.health(root.position, tower.hp / tower.maxHp, bar, slot.area.width - 0.3);
         if (label.textContent !== String(tower.hp)) label.textContent = String(tower.hp);
         continue;
       }
-      this.labels.get(slot)?.remove();
+      label.remove();
       this.labels.delete(slot);
-      this.bars.delete(box);
-      this.scene.remove(box);
-      box.geometry.dispose();
-      box.material.dispose();
       this.towers.delete(slot);
-      for (const cell of rectCells(slot.area)) {
-        const index = this.index(cell);
-        this.baseColors[index]!.setHex(TERRAIN_COLORS[this.grid.terrainAt(cell)]);
+      root.removeFromParent();
+      const ruins = this.models.prop("ruins", slot.area.width * 0.84, 0.42);
+      if (ruins) {
+        ruins.position.copy(root.position);
+        this.scene.add(ruins);
+        this.ruins.push(ruins);
       }
+      for (const cell of rectCells(slot.area))
+        this.baseColors[this.index(cell)]!.setHex(TERRAIN_COLORS[this.grid.terrainAt(cell)]);
     }
+    for (const ruin of this.ruins) ruin.visible = !this.showPlacement;
     if (this.revision !== this.grid.revision) {
       this.placement();
       this.refreshColors();
     }
-    for (const unit of units) {
-      let mesh = this.meshes.get(unit.id);
-      if (!mesh) {
-        mesh = new THREE.Mesh(this.cylinder, this.materials[unit.side]);
-        const scale =
-          unit.card.count > 1
-            ? 0.5
-            : unit.card.id === "stone-golem"
-              ? 1.4
-              : unit.card.id === "crossbowman"
-                ? 0.8
-                : 1;
-        mesh.scale.setScalar(scale);
-        if (unit.movement === "air") {
-          const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
-          shadow.rotation.x = -Math.PI / 2;
-          shadow.position.y = -1.97;
-          mesh.add(shadow);
-          for (const sign of [-1, 1]) {
-            const wing = new THREE.Mesh(this.wings, this.gold);
-            wing.position.set(sign * 0.58, 0.25, 0);
-            wing.rotation.z = -sign * 1.1;
-            mesh.add(wing);
-          }
+    const alive = new Set(units.map((u) => u.id));
+    for (const [id, pawn] of this.pawns) {
+      if (alive.has(id)) continue;
+      if (pawn.actor) {
+        if (pawn.dying === undefined) {
+          pawn.dying = now;
+          pawn.actor.die();
         }
-        this.meshes.set(unit.id, mesh);
-        this.scene.add(mesh);
+        if (now - pawn.dying < 1000) {
+          pawn.actor.updateDeath(delta);
+          continue;
+        }
+        pawn.actor.dispose();
       }
-      this.health(mesh, unit.hp / unit.maxHp, 1.1, 1.2);
+      pawn.root.removeFromParent();
+      this.pawns.delete(id);
+    }
+    for (const unit of units) {
+      let pawn = this.pawns.get(unit.id);
+      if (!pawn) {
+        const root = new THREE.Group();
+        const actor = this.models.actor(unit.card.id);
+        root.add(actor?.body ?? this.placeholder(unit));
+        root.rotation.y = unit.side === "player" ? Math.PI : 0;
+        this.scene.add(root);
+        pawn = { root, actor, readyAt: 0 };
+        this.pawns.set(unit.id, pawn);
+      }
+      const { root, actor } = pawn;
       const { previous, pos } = unit;
-      const world = simToWorld(
+      const moving = previous.x !== pos.x || previous.y !== pos.y;
+      if (unit.readyAt > pawn.readyAt) {
+        const target =
+          this.directions.get(unit.id) ?? targetPosition(unit, units, towers, buildings);
+        if (target) root.rotation.y = facing(pos, target, root.rotation.y);
+        pawn.readyAt = unit.readyAt;
+      } else if (moving) root.rotation.y = facing(previous, pos, root.rotation.y);
+      actor?.update(delta, moving, unit.readyAt);
+      const air = unit.movement === "air";
+      const rat = unit.card.count > 1;
+      const golem = unit.card.id === "stone-golem";
+      const w = simToWorld(
         {
           x: THREE.MathUtils.lerp(previous.x, pos.x, alpha),
           y: THREE.MathUtils.lerp(previous.y, pos.y, alpha),
         },
-        unit.movement === "air" ? 2 : 0.45 * mesh.scale.y,
+        air ? 1.55 : 0,
       );
-      mesh.position.set(world.x, world.y, world.z);
-      // Четыре участника своры делят маршрут, но видны по отдельности.
-      if (unit.card.count > 1) {
-        mesh.position.x += unit.member % 2 === 0 ? -0.25 : 0.25;
-        mesh.position.z += unit.member < 2 ? -0.25 : 0.25;
+      root.position.set(w.x, w.y, w.z);
+      if (rat) {
+        root.position.x += unit.member % 2 === 0 ? -0.31 : 0.31;
+        root.position.z += unit.member < 2 ? -0.35 : 0.35;
+      }
+      this.indicators.ring(root.position, unit.side, rat ? 0.36 : golem ? 0.9 : 0.68);
+      this.indicators.health(
+        root.position,
+        unit.hp / unit.maxHp,
+        rat ? 0.91 : golem ? 2.5 : air ? 1.85 : 2.52,
+        rat ? 0.56 : golem ? 1.65 : 1.22,
+      );
+    }
+    this.directions.clear();
+    this.indicators.finish();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  private readonly ruins: THREE.Group[] = [];
+  private readonly directions = new Map<number, SimPos>();
+  beforeTick(
+    units: readonly Unit[],
+    towers: readonly Tower[],
+    buildings: readonly Building[],
+    tick: number,
+  ) {
+    // После смертельного удара цель уже исчезнет из массива симуляции.
+    for (const u of units) {
+      if (u.readyAt > tick) continue;
+      const target = targetPosition(u, units, towers, buildings);
+      if (target) this.directions.set(u.id, target);
+    }
+  }
+
+  private placeholder(unit: Readonly<Unit>) {
+    const golem = unit.card.id === "stone-golem";
+    const mesh = new THREE.Mesh(golem ? this.boulder : this.cylinder, this.materials[unit.side]);
+    mesh.scale.setScalar(unit.card.count > 1 ? 0.5 : unit.card.id === "crossbowman" ? 0.8 : 1);
+    mesh.position.y = golem ? 0.79 : 0.45 * mesh.scale.y;
+    if (golem) {
+      for (const sign of [-1, 1]) {
+        const fist = new THREE.Mesh(this.boulder, this.slate);
+        fist.scale.setScalar(0.56);
+        fist.position.set(sign * 0.65, -0.12, 0.18);
+        mesh.add(fist);
+      }
+      const head = new THREE.Mesh(this.cube, this.slate);
+      head.position.y = 0.67;
+      head.scale.setScalar(0.58);
+      mesh.add(head);
+    }
+    if (unit.movement === "air") {
+      for (const sign of [-1, 1]) {
+        const wing = new THREE.Mesh(this.wings, this.gold);
+        wing.position.set(sign * 0.58, 0.25, 0);
+        wing.rotation.z = -sign * 1.1;
+        mesh.add(wing);
       }
     }
-    this.renderer.render(this.scene, this.camera);
+    mesh.traverse((node) => (node.castShadow = true));
+    return mesh;
   }
 
   private index(cell: GridPos): number {
@@ -374,6 +430,9 @@ export class ArenaView {
     const c = new THREE.Color();
     for (let i = 0; i < this.baseColors.length; i++) {
       c.copy(this.baseColors[i] ?? HOVER_COLOR);
+      const col = i % this.grid.cfg.width,
+        row = Math.floor(i / this.grid.cfg.width);
+      if ((col + row) % 2 === 0) c.multiplyScalar(0.925);
       if (this.showPlacement && this.placementSet.has(i)) c.lerp(PLACEMENT_TINT, 0.45);
       if (i === this.hovered || this.footprint.has(i)) c.copy(HOVER_COLOR);
       this.tiles.setColorAt(i, c);
@@ -381,23 +440,41 @@ export class ArenaView {
     if (this.tiles.instanceColor) this.tiles.instanceColor.needsUpdate = true;
   }
 
-  private addTowerPlaceholders(): void {
+  private addTowers(): void {
     for (const tower of this.grid.towers) {
       const cells = rectCells(tower.area);
       const first = cellToWorld(cells[0]!, this.grid.cfg);
       const last = cellToWorld(cells[cells.length - 1]!, this.grid.cfg);
-      const h = tower.kind === "king" ? 2.2 : 1.6;
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(tower.area.width - 0.3, h, tower.area.height - 0.3),
-        new THREE.MeshLambertMaterial({ color: tower.side === "player" ? 0x4a78d9 : 0xd9534a }),
-      );
-      box.position.set((first.x + last.x) / 2, h / 2, (first.z + last.z) / 2);
-      this.towers.set(tower, box);
+      const root = new THREE.Group();
+      const size = tower.area.width;
+      const king = tower.kind === "king";
+      const height = king ? 4.4 : 3.35;
+      const model = this.models.prop(`${tower.side}${tower.kind}`, size * 0.93, height);
+      if (model) {
+        if (tower.side === "player") model.rotation.y = Math.PI;
+        root.add(model);
+      } else {
+        const box = new THREE.Mesh(this.cube, this.materials[tower.side]);
+        const h = king ? 2.2 : 1.6;
+        box.scale.set(size - 0.3, h, size - 0.3);
+        box.position.y = h / 2;
+        box.castShadow = true;
+        root.add(box);
+      }
+      const flag = this.models.prop(`${tower.side}Flag`, 1.05);
+      if (flag) {
+        const sign = tower.lane === "left" ? -1 : 1;
+        flag.rotation.y = (-sign * Math.PI) / 2;
+        flag.position.set(sign * (size / 2 - 0.43), 0, size / 2 - 0.35);
+        root.add(flag);
+      }
+      root.position.set((first.x + last.x) / 2, 0, (first.z + last.z) / 2);
+      this.towers.set(tower, { root, bar: height + 1.17 });
       const label = document.createElement("span");
       label.className = "tower-hp";
       this.canvas.after(label);
       this.labels.set(tower, label);
-      this.scene.add(box);
+      this.scene.add(root);
     }
   }
 
@@ -429,8 +506,8 @@ export class ArenaView {
     // Камера неподвижна. Пересчитываем экранные позиции подписей только при изменении размера.
     const rect = this.canvas.getBoundingClientRect();
     for (const [slot, box] of this.towers) {
-      const point = box.position.clone();
-      point.y += towerBarHeight(box.geometry);
+      const point = box.root.position.clone();
+      point.y += box.bar;
       point.project(this.camera);
       const label = this.labels.get(slot)!;
       label.style.left = rect.left + ((point.x + 1) * rect.width) / 2 + "px";

@@ -1,3 +1,4 @@
+import { Models } from "./render/models";
 import type { Card } from "./sim/cards";
 import { Simulation } from "./sim/units";
 import { TICK_RATE, type GameCommand } from "./sim/core";
@@ -13,6 +14,11 @@ const info = document.getElementById("cell-info")!;
 document.getElementById("version")!.textContent = `v${__APP_VERSION__}`;
 
 try {
+  time.textContent = "Загрузка…";
+  info.textContent = "Загрузка…";
+  const models = new Models();
+  await models.load();
+  info.textContent = "Перетащите карту на поле";
   const seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
   document.getElementById("seed")!.textContent = `Seed ${seed}`;
   const sim = new Simulation(new ArenaGrid(), seed);
@@ -46,7 +52,7 @@ try {
   const grid = sim.grid;
   const pending: GameCommand[] = [];
   const canvas = document.querySelector("canvas")!;
-  const view = new ArenaView(canvas, grid);
+  const view = new ArenaView(canvas, grid, models);
   const toggle = document.querySelector("input")!;
   toggle.onchange = () => view.setShowPlacement(toggle.checked);
   let dragging: Card | null = null;
@@ -95,6 +101,7 @@ try {
     if (elapsed >= step) {
       while (elapsed >= step && !match.result) {
         pending.push(...bot.decide(botState(sim, bot.side)));
+        view.beforeTick(sim.units, sim.towers, sim.buildings, sim.tickNumber);
         sim.tick(pending);
         pending.length = 0;
         elapsed -= step;
