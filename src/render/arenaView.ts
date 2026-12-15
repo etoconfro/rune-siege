@@ -1,4 +1,4 @@
-import type { Actor, Models } from "./models";
+import { griffinPlaceholder, type Actor, type Models } from "./models";
 import { Indicators } from "./indicators";
 import { landscape } from "./scenery";
 import { facing, targetPosition } from "./facing";
@@ -32,8 +32,34 @@ const PLACEMENT_TINT = new THREE.Color(0xb6f06b);
 const HOVER_COLOR = new THREE.Color(0xffe066);
 
 /** Наклон камеры от горизонта в градусах. Камера не вращается. */
-const CAMERA_PITCH_DEG = 55;
-const VIEW_MARGIN = 1.5;
+const CAMERA_PITCH_DEG = 45;
+
+function towerBar(slot: TowerSlot) {
+  return slot.kind === "king" ? 5.05 : 3.95;
+}
+
+/** Границы неподвижной камеры. Отступы под текст задаются в экранных пикселях. */
+export function arenaFrame(
+  width: number,
+  height: number,
+  pitch: number,
+  highestBar: number,
+  w: number,
+  h: number,
+) {
+  const half = (height * Math.sin(pitch)) / 2;
+  const upper = Math.max(half, highestBar);
+  const label = 22,
+    bottomPadding = 5;
+  const scale = Math.min(w / width, Math.max(1, h - label - bottomPadding) / (upper + half));
+  const center = (upper - half + (label - bottomPadding) / scale) / 2;
+  return {
+    left: -w / (2 * scale),
+    right: w / (2 * scale),
+    top: center + h / (2 * scale),
+    bottom: center - h / (2 * scale),
+  };
+}
 
 interface Pawn {
   root: THREE.Group;
@@ -52,6 +78,7 @@ export class ArenaView {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera();
   private readonly tiles: THREE.InstancedMesh;
+  private readonly placementOverlay: THREE.InstancedMesh;
   private readonly baseColors: THREE.Color[] = [];
   private readonly placementSet: Set<number>;
   private readonly raycaster = new THREE.Raycaster();
@@ -111,6 +138,19 @@ export class ArenaView {
     }
     this.tiles.receiveShadow = true;
     this.scene.add(this.tiles);
+    // При низком ракурсе крыши могут скрывать клетки. Подсветка видна и поверх них.
+    this.placementOverlay = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(0.96, 0.96).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        opacity: 0.38,
+        depthTest: false,
+        depthWrite: false,
+      }),
+      width * height,
+    );
+    this.placementOverlay.frustumCulled = false;
+    this.scene.add(this.placementOverlay);
     this.aim.rotation.x = -Math.PI / 2;
     this.aim.visible = false;
     this.aim.renderOrder = 4;
@@ -187,13 +227,16 @@ export class ArenaView {
   private readonly towers = new Map<TowerSlot, { root: THREE.Group; bar: number }>();
   private readonly labels = new Map<TowerSlot, HTMLSpanElement>();
   private readonly pawns = new Map<number, Pawn>();
-  private readonly obelisks = new Map<number, THREE.Mesh>();
+  private readonly obelisks = new Map<number, THREE.Object3D>();
   private readonly indicators = new Indicators(this.scene, this.camera);
   private lastFrame = performance.now();
   private readonly cube = new THREE.BoxGeometry();
   private readonly boulder = new THREE.DodecahedronGeometry(0.7);
   private readonly slate = new THREE.MeshLambertMaterial({ color: 0x566071 });
-  private readonly wings = new THREE.ConeGeometry(0.25, 1, 4);
+  private readonly flyers = {
+    player: griffinPlaceholder(this.materials.player.color),
+    enemy: griffinPlaceholder(this.materials.enemy.color),
+  };
   private readonly stone = new THREE.CylinderGeometry(0.36, 0.78, 1.8, 4);
   private readonly crystal = new THREE.OctahedronGeometry(0.47);
   private readonly gold = new THREE.MeshBasicMaterial({ color: 0xffde80 });
@@ -265,22 +308,13 @@ export class ArenaView {
     for (const b of buildings) {
       let mesh = this.obelisks.get(b.id);
       if (!mesh) {
-        mesh = new THREE.Mesh(this.stone, this.materials[b.side]);
-        mesh.rotation.y = Math.PI / 4;
-        const crystal = new THREE.Mesh(this.crystal, this.gold);
-        crystal.position.y = 1.18;
-        const base = new THREE.Mesh(this.cube, this.slate);
-        base.scale.set(1.45, 0.3, 1.45);
-        base.rotation.y = Math.PI / 4;
-        base.position.y = -0.75;
-        mesh.add(base, crystal);
-        mesh.castShadow = base.castShadow = crystal.castShadow = true;
+        mesh = this.obelisk(b.side);
         const w = simToWorld(b.pos);
-        mesh.position.set(w.x, 0.9, w.z);
+        mesh.position.set(w.x, 0, w.z);
         this.obelisks.set(b.id, mesh);
         this.scene.add(mesh);
       }
-      this.indicators.health(mesh.position, b.hp / b.maxHp, 2.25, 2);
+      this.indicators.health(mesh.position, b.hp / b.maxHp, 3.5, 2);
     }
     for (const tower of towers) {
       const slot = tower.slot;
@@ -357,19 +391,19 @@ export class ArenaView {
           x: THREE.MathUtils.lerp(previous.x, pos.x, alpha),
           y: THREE.MathUtils.lerp(previous.y, pos.y, alpha),
         },
-        air ? 1.55 : 0,
+        air ? 2.25 : 0,
       );
       root.position.set(w.x, w.y, w.z);
       if (rat) {
-        root.position.x += unit.member % 2 === 0 ? -0.31 : 0.31;
-        root.position.z += unit.member < 2 ? -0.35 : 0.35;
+        root.position.x += unit.member % 2 === 0 ? -0.49 : 0.49;
+        root.position.z += unit.member < 2 ? -0.57 : 0.57;
       }
-      this.indicators.ring(root.position, unit.side, rat ? 0.36 : golem ? 0.9 : 0.68);
+      this.indicators.ring(root.position, unit.side, rat ? 0.49 : golem ? 1.34 : 0.99);
       this.indicators.health(
         root.position,
         unit.hp / unit.maxHp,
-        rat ? 0.91 : golem ? 2.5 : air ? 1.85 : 2.52,
-        rat ? 0.56 : golem ? 1.65 : 1.22,
+        rat ? 1.1 : golem ? 4.3 : air ? 2.28 : 3.57,
+        rat ? 0.84 : golem ? 2.35 : 1.75,
       );
     }
     this.directions.clear();
@@ -393,11 +427,49 @@ export class ArenaView {
     }
   }
 
+  private readonly obeliskTemplates = new Map<Building["side"], THREE.Group>();
+  private obelisk(side: Building["side"]) {
+    const template = this.obeliskTemplates.get(side);
+    if (template) return template.clone();
+    const model = this.models.prop("obelisk", 1.55, 3.05);
+    if (model) {
+      model.traverse((node) => {
+        if (node instanceof THREE.Mesh && node.material.name === "stoneDark")
+          node.material = this.materials[side];
+      });
+      // Сохраняем золотую руну на передней грани камня.
+      const rune = new THREE.Mesh(this.crystal, this.gold);
+      rune.scale.set(0.48, 0.81, 0.42);
+      rune.position.set(0, 1.96, 0.35);
+      model.add(rune);
+      this.obeliskTemplates.set(side, model);
+      return model;
+    }
+    const group = new THREE.Group();
+    const mesh = new THREE.Mesh(this.stone, this.materials[side]);
+    mesh.rotation.y = Math.PI / 4;
+    const crystal = new THREE.Mesh(this.crystal, this.gold);
+    crystal.position.y = 1.18;
+    const base = new THREE.Mesh(this.cube, this.slate);
+    base.scale.set(1.45, 0.3, 1.45);
+    base.rotation.y = Math.PI / 4;
+    base.position.y = -0.75;
+    mesh.add(base, crystal);
+    mesh.castShadow = base.castShadow = crystal.castShadow = true;
+
+    mesh.position.y = 0.9;
+    group.add(mesh);
+    return group;
+  }
+
   private placeholder(unit: Readonly<Unit>) {
+    if (unit.movement === "air") return this.flyers[unit.side].clone();
     const golem = unit.card.id === "stone-golem";
     const mesh = new THREE.Mesh(golem ? this.boulder : this.cylinder, this.materials[unit.side]);
-    mesh.scale.setScalar(unit.card.count > 1 ? 0.5 : unit.card.id === "crossbowman" ? 0.8 : 1);
-    mesh.position.y = golem ? 0.79 : 0.45 * mesh.scale.y;
+    mesh.scale.setScalar(
+      1.6 * (unit.card.count > 1 ? 0.5 : unit.card.id === "crossbowman" ? 0.8 : 1),
+    );
+    mesh.position.y = golem ? 1.26 : 0.45 * mesh.scale.y;
     if (golem) {
       for (const sign of [-1, 1]) {
         const fist = new THREE.Mesh(this.boulder, this.slate);
@@ -410,14 +482,6 @@ export class ArenaView {
       head.scale.setScalar(0.58);
       mesh.add(head);
     }
-    if (unit.movement === "air") {
-      for (const sign of [-1, 1]) {
-        const wing = new THREE.Mesh(this.wings, this.gold);
-        wing.position.set(sign * 0.58, 0.25, 0);
-        wing.rotation.z = -sign * 1.1;
-        mesh.add(wing);
-      }
-    }
     mesh.traverse((node) => (node.castShadow = true));
     return mesh;
   }
@@ -428,18 +492,30 @@ export class ArenaView {
 
   private refreshColors(): void {
     const c = new THREE.Color();
+    const overlay = this.placementOverlay;
+    overlay.count = 0;
+    const matrix = new THREE.Matrix4();
     for (let i = 0; i < this.baseColors.length; i++) {
       c.copy(this.baseColors[i] ?? HOVER_COLOR);
       const col = i % this.grid.cfg.width,
         row = Math.floor(i / this.grid.cfg.width);
       if ((col + row) % 2 === 0) c.multiplyScalar(0.925);
-      if (this.showPlacement && this.placementSet.has(i)) c.lerp(PLACEMENT_TINT, 0.45);
-      if (i === this.hovered || this.footprint.has(i)) c.copy(HOVER_COLOR);
+      const hovered = i === this.hovered || this.footprint.has(i);
+      if (this.showPlacement && (hovered || this.placementSet.has(i))) {
+        const w = cellToWorld({ col, row }, this.grid.cfg);
+        overlay.setMatrixAt(overlay.count, matrix.makeTranslation(w.x, 0, w.z));
+        overlay.setColorAt(overlay.count++, hovered ? HOVER_COLOR : PLACEMENT_TINT);
+      }
+      if (hovered) c.copy(HOVER_COLOR);
       this.tiles.setColorAt(i, c);
     }
+    overlay.visible = overlay.count > 0;
+    overlay.instanceMatrix.needsUpdate = true;
+    if (overlay.instanceColor) overlay.instanceColor.needsUpdate = true;
     if (this.tiles.instanceColor) this.tiles.instanceColor.needsUpdate = true;
   }
 
+  private highestBar = 0;
   private addTowers(): void {
     for (const tower of this.grid.towers) {
       const cells = rectCells(tower.area);
@@ -469,7 +545,13 @@ export class ArenaView {
         root.add(flag);
       }
       root.position.set((first.x + last.x) / 2, 0, (first.z + last.z) / 2);
-      this.towers.set(tower, { root, bar: height + 1.17 });
+      const pitch = THREE.MathUtils.degToRad(CAMERA_PITCH_DEG);
+      const bar = towerBar(tower);
+      this.highestBar = Math.max(
+        this.highestBar,
+        bar * Math.cos(pitch) - root.position.z * Math.sin(pitch),
+      );
+      this.towers.set(tower, { root, bar });
       const label = document.createElement("span");
       label.className = "tower-hp";
       this.canvas.after(label);
@@ -485,17 +567,16 @@ export class ArenaView {
 
     const { width, height } = this.grid.cfg;
     const pitch = THREE.MathUtils.degToRad(CAMERA_PITCH_DEG);
-    // Высота арены на экране с учётом наклона (глубина × sin + башни × cos).
-    const visibleDepth = height * Math.sin(pitch) + 2.5 * Math.cos(pitch) + VIEW_MARGIN * 2;
-    const visibleWidth = width + VIEW_MARGIN * 2;
-    const aspect = w / h;
-    const viewH = Math.max(visibleDepth, visibleWidth / aspect);
-    const viewW = viewH * aspect;
-
-    this.camera.left = -viewW / 2;
-    this.camera.right = viewW / 2;
-    this.camera.top = viewH / 2;
-    this.camera.bottom = -viewH / 2;
+    // Верх кадра учитывает подписи замков. После разрушения камера остаётся на месте.
+    const frame = arenaFrame(
+      width * this.grid.cfg.cellSize,
+      height * this.grid.cfg.cellSize,
+      pitch,
+      this.highestBar,
+      w,
+      h,
+    );
+    Object.assign(this.camera, frame);
     this.camera.near = 0.1;
     this.camera.far = 200;
     const dist = 60;
