@@ -2,21 +2,64 @@ import data from "../data/cards.json";
 import rules from "../data/deck.json";
 import { secondsToTicks, type SeededRandom } from "./core";
 
-export interface Card {
-  readonly id: string;
-  readonly name: string;
-  readonly cost: number;
+export type Movement = "ground" | "air";
+export type Attacks = Movement | "both";
+type Raw = (typeof data)[number];
+type Base = Readonly<Pick<Raw, "id" | "name" | "cost">>;
+export type UnitCard = Base & {
   readonly type: "unit";
   readonly target: "any" | "buildings";
   readonly count: number;
-  readonly unit: Readonly<(typeof data)[number]["unit"]>;
-}
+  readonly unit: Readonly<NonNullable<Raw["unit"]> & { movement: Movement; attacks: Attacks }>;
+};
+export type BuildingCard = Base & {
+  readonly type: "building";
+  readonly building: Readonly<NonNullable<Raw["building"]> & { attacks: Attacks }>;
+};
+export type SpellCard = Base & {
+  readonly type: "spell";
+  readonly spell: Readonly<NonNullable<Raw["spell"]>>;
+};
+export type Card = UnitCard | BuildingCard | SpellCard;
 
-export const cards = data.map((card): Card => {
-  if (card.type !== "unit" || (card.target !== "any" && card.target !== "buildings"))
-    throw new Error(`Некорректная карта: ${card.id}`);
-  return { ...card, type: card.type, target: card.target };
+export function attacks(value: string): Attacks {
+  if (value === "ground" || value === "air" || value === "both") return value;
+  throw new Error("Неизвестный тип атаки: " + value);
+}
+export const cards = data.map((c): Card => {
+  const { id, name, cost, type, unit, building, spell, target, count } = c;
+  if (type === "spell" && spell) return { id, name, cost, type, spell };
+  if (type === "building" && building)
+    return { id, name, cost, type, building: { ...building, attacks: attacks(building.attacks) } };
+  if (
+    type === "unit" &&
+    unit &&
+    count &&
+    (target === "any" || target === "buildings") &&
+    (unit.movement === "air" || unit.movement === "ground")
+  )
+    return {
+      id,
+      name,
+      cost,
+      type,
+      target,
+      count,
+      unit: { ...unit, movement: unit.movement, attacks: attacks(unit.attacks) },
+    };
+  throw new Error("Некорректная карта: " + id);
 });
+
+// Одинаковый восьмой слот для обеих сторон, разный порядок после тасовки.
+export function matchDeck(random: SeededRandom) {
+  const ids = rules.cards;
+  const extra = rules.repeat === "seeded" ? ids[random.int(ids.length)]! : rules.repeat;
+  return [...ids, extra].map((id) => {
+    const card = cards.find((c) => c.id === id);
+    if (!card) throw new Error("Нет карты " + id);
+    return card;
+  });
+}
 
 const interval = secondsToTicks(rules.manaIntervalSeconds);
 export const maxMana = rules.maxMana;
@@ -26,8 +69,8 @@ export class PlayerCards {
   readonly hand: Card[];
   readonly deck: Card[];
 
-  constructor(random: SeededRandom) {
-    this.deck = Array.from({ length: rules.copies }, () => cards).flat();
+  constructor(random: SeededRandom, deck: readonly Card[]) {
+    this.deck = [...deck];
     for (let i = this.deck.length - 1; i > 0; i--) {
       const j = random.int(i + 1);
       [this.deck[i], this.deck[j]] = [this.deck[j]!, this.deck[i]!];

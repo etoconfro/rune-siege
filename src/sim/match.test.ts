@@ -1,3 +1,4 @@
+import { cards } from "./cards";
 import { it, expect } from "vitest";
 import { ArenaGrid, cellCenter, type Side } from "../shared/grid";
 import { Simulation } from "./units";
@@ -124,7 +125,8 @@ it("после ничьей останавливает время, ману и �
 it("в овертайме второй юнит того же тика уже не может сравнять счёт", () => {
   const sim = new Simulation(grid);
   for (let i = 0; i < 3600; i++) sim.tick();
-  const golem = sim.players.player.hand.find((c) => c.id === "stone-golem")!;
+  const golem = cards.find((c) => c.id === "stone-golem")!;
+  if (golem.type !== "unit") throw new Error("Ожидался голем");
   const lethal = {
     ...golem,
     unit: { ...golem.unit, damage: Math.max(...sim.towers.map((t) => t.maxHp)) },

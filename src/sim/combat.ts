@@ -1,3 +1,4 @@
+import { attacks, type Attacks, type Movement } from "./cards";
 import towerStats from "../data/towers.json";
 import {
   cellCenter,
@@ -13,6 +14,7 @@ export interface Fighter {
   readonly id: number;
   readonly side: Side;
   readonly maxHp: number;
+  readonly attacks: Attacks;
   readonly damage: number;
   readonly attackRadius: number;
   readonly cooldownTicks: number;
@@ -37,6 +39,7 @@ export function createTower(slot: TowerSlot, id: number, cfg: ArenaConfig): Towe
     slot,
     side: slot.side,
     ...stats,
+    attacks: attacks(stats.attacks),
     maxHp: stats.hp,
     readyAt: 0,
     enabled: slot.kind === "side",
@@ -45,7 +48,11 @@ export function createTower(slot: TowerSlot, id: number, cfg: ArenaConfig): Towe
   };
 }
 
-export function nearestEnemy<T extends Fighter>(
+export function canHit(attacker: Pick<Fighter, "attacks">, movement: Movement) {
+  return attacker.attacks === "both" || attacker.attacks === movement;
+}
+
+export function nearestEnemy<T extends Fighter & { movement: Movement }>(
   fighter: Fighter,
   units: readonly T[],
   radius: number,
@@ -53,7 +60,7 @@ export function nearestEnemy<T extends Fighter>(
   let best: T | undefined;
   let limit = radius * radius;
   for (const unit of units) {
-    if (unit.hp <= 0 || unit.side === fighter.side) continue;
+    if (unit.hp <= 0 || unit.side === fighter.side || !canHit(fighter, unit.movement)) continue;
     const d = distanceSquared(fighter.pos, unit.pos);
     if (d > limit || (d === limit && best && unit.id > best.id)) continue;
     best = unit;

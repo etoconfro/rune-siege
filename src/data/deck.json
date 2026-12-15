@@ -1,1 +1,16 @@
-{ "startingMana": 5, "maxMana": 10, "manaIntervalSeconds": 2.8, "handSize": 4, "copies": 2 }
+{
+  "startingMana": 5,
+  "maxMana": 10,
+  "manaIntervalSeconds": 2.8,
+  "handSize": 4,
+  "cards": [
+    "rune-guard",
+    "crossbowman",
+    "stone-golem",
+    "rat-pack",
+    "griffin",
+    "rune-obelisk",
+    "fire-rune"
+  ],
+  "repeat": "seeded"
+}

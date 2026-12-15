@@ -2,6 +2,10 @@ import { maxMana, type Card, type PlayerCards } from "./sim/cards";
 
 // Эмблемы карт на технической арене.
 const paths: Record<string, string> = {
+  griffin:
+    "M16 28 12 18 6 16 2 5 12 10 16 15 20 10 30 5 26 16 20 18Z M13 11 14 5 19 4 22 7 18 8 18 12",
+  "rune-obelisk": "M6 28h20v-4H6Z M10 24V9l6-6 6 6v15 M16 10l3 5-3 5-3-5Z",
+  "fire-rune": "M16 2Q18 10 11 13L9 8C-5 30 28 38 27 18L23 10 21 16Z M16 28q-7-3 0-11 7 8 0 11Z",
   "rune-guard": "M16 2 28 7v9q0 8-12 14Q4 24 4 16V7Z M16 8v15m-6-10 6-5 6 5m-12 4 6 5 6-5",
   crossbowman: "M4 20Q16-5 28 20L16 25Z M16 29V3m-4 5 4-5 4 5",
   "stone-golem":
@@ -20,7 +24,7 @@ function paint(el: HTMLElement, card: Card) {
 
 export function mountHand(
   player: PlayerCards,
-  highlight: (on: boolean) => void,
+  highlight: (card: Card | null) => void,
   drop: (index: number, x: number, y: number) => void,
 ) {
   const hand = document.getElementById("hand")!;
@@ -41,7 +45,7 @@ export function mountHand(
       ghost.classList.add("ghost");
       document.body.append(ghost);
       button.classList.add("held");
-      highlight(true);
+      highlight(player.hand[index]!);
       const move = (event: PointerEvent) => {
         if (event.pointerId !== active) return;
         ghost.style.left = event.clientX + "px";
@@ -56,7 +60,7 @@ export function mountHand(
         if (event.pointerId !== active) return;
         ghost.remove();
         button.classList.remove("held");
-        highlight(false);
+        highlight(null);
         active = undefined;
         button.onpointermove = button.onpointerup = button.onlostpointercapture = null;
       };

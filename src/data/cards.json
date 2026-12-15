@@ -12,7 +12,9 @@
       "damage": 75,
       "attackRadius": 1,
       "aggroRadius": 4,
-      "cooldownTicks": 24
+      "cooldownTicks": 24,
+      "movement": "ground",
+      "attacks": "ground"
     }
   },
   {
@@ -28,7 +30,9 @@
       "damage": 70,
       "attackRadius": 5.5,
       "aggroRadius": 6,
-      "cooldownTicks": 24
+      "cooldownTicks": 24,
+      "movement": "ground",
+      "attacks": "both"
     }
   },
   {
@@ -39,12 +43,14 @@
     "target": "buildings",
     "count": 1,
     "unit": {
-      "hp": 2200,
+      "hp": 1850,
       "speed": 1.2,
       "damage": 90,
       "attackRadius": 1,
       "aggroRadius": 0,
-      "cooldownTicks": 30
+      "cooldownTicks": 30,
+      "movement": "ground",
+      "attacks": "ground"
     }
   },
   {
@@ -60,7 +66,54 @@
       "damage": 30,
       "attackRadius": 1,
       "aggroRadius": 3,
-      "cooldownTicks": 14
+      "cooldownTicks": 14,
+      "movement": "ground",
+      "attacks": "ground"
+    }
+  },
+  {
+    "id": "griffin",
+    "name": "Грифон",
+    "cost": 4,
+    "type": "unit",
+    "target": "any",
+    "count": 1,
+    "unit": {
+      "hp": 400,
+      "speed": 2.8,
+      "damage": 70,
+      "attackRadius": 1.5,
+      "aggroRadius": 5,
+      "cooldownTicks": 22,
+      "movement": "air",
+      "attacks": "both"
+    }
+  },
+  {
+    "id": "rune-obelisk",
+    "name": "Рунный обелиск",
+    "cost": 4,
+    "type": "building",
+    "building": {
+      "size": 2,
+      "hp": 1050,
+      "damage": 100,
+      "attackRadius": 6,
+      "cooldownTicks": 20,
+      "attacks": "both",
+      "lifetimeSeconds": 30
+    }
+  },
+  {
+    "id": "fire-rune",
+    "name": "Огненная руна",
+    "cost": 4,
+    "type": "spell",
+    "spell": {
+      "delaySeconds": 1,
+      "damage": 340,
+      "radius": 2.5,
+      "towerMultiplier": 0.35
     }
   }
 ]

@@ -4,10 +4,14 @@
  */
 import type { BattleGrid } from "../sim/navigation";
 import type { Tower } from "../sim/combat";
+import type { Card } from "../sim/cards";
+import type { Building, Spell } from "../sim/structures";
 import type { Unit } from "../sim/units";
 import * as THREE from "three";
 import {
   type TowerSlot,
+  buildingFootprint,
+  cellCenter,
   cellToWorld,
   rectCells,
   simToWorld,
@@ -50,6 +54,9 @@ export class ArenaView {
   private readonly raycaster = new THREE.Raycaster();
   private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private showPlacement = false;
+  private selected: Card | null = null;
+  private revision = -1;
+  private footprint = new Set<number>();
   private hovered: number | null = null;
 
   constructor(
@@ -82,6 +89,10 @@ export class ArenaView {
       }
     }
     this.scene.add(this.tiles);
+    this.aim.rotation.x = -Math.PI / 2;
+    this.aim.visible = false;
+    this.aim.renderOrder = 4;
+    this.scene.add(this.aim);
 
     this.placementSet = new Set(grid.placementCells("player").map((c) => this.index(c)));
     this.addTowerPlaceholders();
@@ -91,7 +102,26 @@ export class ArenaView {
     window.addEventListener("resize", () => this.resize());
   }
 
-  setShowPlacement(show: boolean): void {
+  private placement() {
+    this.revision = this.grid.revision;
+    this.placementSet.clear();
+    for (let row = 0; row < this.grid.cfg.height; row++)
+      for (let col = 0; col < this.grid.cfg.width; col++) {
+        const c = { col, row };
+        if (
+          this.selected
+            ? this.grid.canPlay(this.selected, cellCenter(c, this.grid.cfg), "player")
+            : this.grid.canPlaceUnit(c, "player")
+        )
+          this.placementSet.add(this.index(c));
+      }
+  }
+
+  setShowPlacement(show: boolean, card: Card | null = null): void {
+    this.selected = card;
+    this.aim.visible = false;
+    this.footprint.clear();
+    this.placement();
     this.showPlacement = show;
     this.refreshColors();
   }
@@ -110,7 +140,19 @@ export class ArenaView {
     return cell ? { cell, world: hit } : null;
   }
 
-  setHovered(cell: GridPos | null): void {
+  setHovered(hit: CellPick | null): void {
+    const cell = hit?.cell;
+    this.aim.visible = false;
+    if (hit && this.selected?.type === "spell") {
+      this.aim.position.set(hit.world.x, 0.04, hit.world.z);
+      this.aim.scale.setScalar(this.selected.spell.radius);
+      this.aim.visible = true;
+    }
+    this.footprint.clear();
+    if (cell && this.selected?.type === "building" && this.placementSet.has(this.index(cell))) {
+      for (const c of rectCells(buildingFootprint(cell, this.selected.building.size)))
+        this.footprint.add(this.index(c));
+    }
     this.hovered = cell ? this.index(cell) : null;
     this.refreshColors();
   }
@@ -144,7 +186,7 @@ export class ArenaView {
     let fill = this.bars.get(mesh);
     if (!fill) {
       const track = new THREE.Mesh(this.plane, this.track);
-      track.quaternion.copy(this.camera.quaternion);
+      track.quaternion.copy(mesh.quaternion).invert().multiply(this.camera.quaternion);
       track.position.y = height;
       track.scale.set(width, 0.24, 1);
       track.renderOrder = 1;
@@ -158,12 +200,88 @@ export class ArenaView {
     fill.position.x = (ratio - 1) * 0.47;
   }
 
+  private readonly shadowGeometry = new THREE.CircleGeometry(0.46, 24);
+  private readonly shadowMaterial = new THREE.MeshBasicMaterial({
+    color: 0x101422,
+    transparent: true,
+    opacity: 0.46,
+  });
+  private readonly wings = new THREE.ConeGeometry(0.25, 1, 4);
+  private readonly stone = new THREE.CylinderGeometry(0.36, 0.78, 1.8, 4);
+  private readonly crystal = new THREE.OctahedronGeometry(0.47);
+  private readonly gold = new THREE.MeshBasicMaterial({ color: 0xffde80 });
+  private readonly ring = new THREE.RingGeometry(0.92, 1, 48);
+  private readonly aim = new THREE.Mesh(
+    this.ring,
+    new THREE.MeshBasicMaterial({
+      color: 0xffe09c,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+    }),
+  );
+  private readonly disk = new THREE.CircleGeometry(1, 48);
+  private readonly markers = new Map<
+    number,
+    { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; start?: number }
+  >();
+
+  private effects(spells: readonly Spell[]) {
+    for (const spell of spells) {
+      if (this.markers.has(spell.id)) continue;
+      const mesh = new THREE.Mesh(
+        this.ring,
+        new THREE.MeshBasicMaterial({ color: 0xff5b12, transparent: true, depthTest: false }),
+      );
+      const w = simToWorld(spell.pos);
+      mesh.position.set(w.x, 0.04, w.z);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.scale.setScalar(spell.effect.radius);
+      mesh.renderOrder = 3;
+      this.scene.add(mesh);
+      this.markers.set(spell.id, { mesh });
+    }
+    const now = performance.now();
+    for (const [id, marker] of this.markers) {
+      if (spells.some((s) => s.id === id)) continue;
+      const { mesh } = marker;
+      marker.start ??= now;
+      mesh.geometry = this.disk;
+      mesh.material.color.setHex(0xffcf59);
+      mesh.material.opacity = Math.max(0, 1 - (now - marker.start) / 280);
+      if (!mesh.material.opacity) {
+        this.scene.remove(mesh);
+        mesh.material.dispose();
+        this.markers.delete(id);
+      }
+    }
+  }
+
   render(
     units: readonly Readonly<Unit>[],
     towers: readonly Readonly<Tower>[],
+    buildings: readonly Readonly<Building>[],
+    spells: readonly Spell[],
     alpha: number,
   ): void {
+    this.effects(spells);
     const live = new Set(units.map((u) => u.id));
+    for (const b of buildings) {
+      live.add(b.id);
+      let mesh = this.meshes.get(b.id);
+      if (!mesh) {
+        mesh = new THREE.Mesh(this.stone, this.materials[b.side]);
+        mesh.rotation.y = Math.PI / 4;
+        const top = new THREE.Mesh(this.crystal, this.gold);
+        top.position.y = 1.14;
+        mesh.add(top);
+        const w = simToWorld(b.pos);
+        mesh.position.set(w.x, 0.9, w.z);
+        this.meshes.set(b.id, mesh);
+        this.scene.add(mesh);
+      }
+      this.health(mesh, b.hp / b.maxHp, 2.2, 2);
+    }
     for (const [id, mesh] of this.meshes) {
       if (live.has(id)) continue;
       this.bars.delete(mesh);
@@ -196,9 +314,9 @@ export class ArenaView {
         const index = this.index(cell);
         this.baseColors[index]!.setHex(TERRAIN_COLORS[this.grid.terrainAt(cell)]);
       }
-      this.placementSet.clear();
-      for (const cell of this.grid.placementCells("player"))
-        this.placementSet.add(this.index(cell));
+    }
+    if (this.revision !== this.grid.revision) {
+      this.placement();
       this.refreshColors();
     }
     for (const unit of units) {
@@ -214,6 +332,18 @@ export class ArenaView {
                 ? 0.8
                 : 1;
         mesh.scale.setScalar(scale);
+        if (unit.movement === "air") {
+          const shadow = new THREE.Mesh(this.shadowGeometry, this.shadowMaterial);
+          shadow.rotation.x = -Math.PI / 2;
+          shadow.position.y = -1.97;
+          mesh.add(shadow);
+          for (const sign of [-1, 1]) {
+            const wing = new THREE.Mesh(this.wings, this.gold);
+            wing.position.set(sign * 0.58, 0.25, 0);
+            wing.rotation.z = -sign * 1.1;
+            mesh.add(wing);
+          }
+        }
         this.meshes.set(unit.id, mesh);
         this.scene.add(mesh);
       }
@@ -224,7 +354,7 @@ export class ArenaView {
           x: THREE.MathUtils.lerp(previous.x, pos.x, alpha),
           y: THREE.MathUtils.lerp(previous.y, pos.y, alpha),
         },
-        0.45 * mesh.scale.y,
+        unit.movement === "air" ? 2 : 0.45 * mesh.scale.y,
       );
       mesh.position.set(world.x, world.y, world.z);
       // Четыре участника своры делят маршрут, но видны по отдельности.
@@ -245,7 +375,7 @@ export class ArenaView {
     for (let i = 0; i < this.baseColors.length; i++) {
       c.copy(this.baseColors[i] ?? HOVER_COLOR);
       if (this.showPlacement && this.placementSet.has(i)) c.lerp(PLACEMENT_TINT, 0.45);
-      if (i === this.hovered) c.copy(HOVER_COLOR);
+      if (i === this.hovered || this.footprint.has(i)) c.copy(HOVER_COLOR);
       this.tiles.setColorAt(i, c);
     }
     if (this.tiles.instanceColor) this.tiles.instanceColor.needsUpdate = true;
