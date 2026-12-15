@@ -1,0 +1,78 @@
+import { expect, it } from "vitest";
+import {
+  ArenaGrid,
+  cellCenter,
+  laneOfCol,
+  simToCell,
+  type GridPos,
+  type Side,
+} from "../shared/grid";
+import { TICK_RATE, type GameCommand } from "./core";
+import { Simulation } from "./units";
+
+const grid = new ArenaGrid();
+function spawn(cell: GridPos, side: Side = "player"): GameCommand {
+  return { type: "play_card", tick: 0, side, handIndex: 0, pos: cellCenter(cell) };
+}
+
+it("отклоняет размещение на башне, реке, мосту, чужой половине и команду другого тика", () => {
+  const sim = new Simulation(grid);
+  sim.tick([
+    spawn({ col: 3, row: 5 }),
+    spawn({ col: 0, row: 15 }),
+    spawn({ col: 3, row: 16 }),
+    spawn({ col: 4, row: 18 }),
+    { ...spawn({ col: 4, row: 10 }), tick: 1 },
+  ]);
+  expect(sim.units).toHaveLength(0);
+});
+
+it("за секунду проходит заданное расстояние без потерь на границах клеток", () => {
+  const sim = new Simulation(grid);
+  const command = spawn({ col: 3, row: 13 });
+  sim.tick([command]);
+  const unit = sim.units[0]!;
+  expect(unit.hp).toBeGreaterThan(0);
+  expect(unit.previous).toEqual(command.pos);
+  for (let i = 1; i < TICK_RATE; i++) sim.tick();
+  expect(unit.pos.y - command.pos.y).toBeCloseTo(unit.speed);
+});
+
+it.each(["player", "enemy"] as const)(
+  "из каждой разрешённой клетки %s проходит по своему мосту и останавливается у башни",
+  (side) => {
+    for (const start of grid.placementCells(side)) {
+      const sim = new Simulation(grid);
+      sim.tick([spawn(start, side)]);
+      const unit = sim.units[0]!;
+      const bridgeRows = new Set<number>();
+      for (let i = 0; i < 20 * TICK_RATE; i++) {
+        const cell = simToCell(unit.pos)!;
+        if (!grid.isWalkable(cell))
+          throw new Error(`Недопустимый маршрут из ${start.col}, ${start.row}`);
+        if (grid.terrainAt(cell) === "bridge") {
+          bridgeRows.add(cell.row);
+          if (laneOfCol(cell.col) !== laneOfCol(start.col)) throw new Error("Чужая линия");
+        }
+        sim.tick();
+        if (unit.pos === unit.previous) break;
+      }
+      expect(bridgeRows).toEqual(new Set(grid.cfg.riverRows));
+      const col = Math.max(3, Math.min(4, start.col));
+      const expectedCol = start.col < 9 ? col : Math.max(13, Math.min(14, start.col));
+      expect(unit.pos).toEqual(cellCenter({ col: expectedCol, row: side === "player" ? 24 : 7 }));
+      expect(unit.previous).toEqual(unit.pos);
+    }
+  },
+);
+
+it("выбирает ближайшую башню даже без боковой на своей линии", () => {
+  const arena = new ArenaGrid({
+    ...grid.cfg,
+    playerTowers: grid.cfg.playerTowers.filter((t) => t.lane !== "left"),
+  });
+  const sim = new Simulation(arena);
+  sim.tick([spawn({ col: 4, row: 14 })]);
+  for (let i = 0; i < 10 * TICK_RATE; i++) sim.tick();
+  expect(sim.units[0]!.pos).toEqual(cellCenter({ col: 7, row: 26 }));
+});
