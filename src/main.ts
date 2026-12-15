@@ -1,4 +1,5 @@
 import { Models } from "./render/models";
+import { GameAudio, type SoundName } from "./audio";
 import type { Card } from "./sim/cards";
 import { Simulation } from "./sim/units";
 import { TICK_RATE, type GameCommand } from "./sim/core";
@@ -12,6 +13,11 @@ declare const __APP_VERSION__: string;
 const time = document.getElementById("time")!;
 const info = document.getElementById("cell-info")!;
 document.getElementById("version")!.textContent = `v${__APP_VERSION__}`;
+
+const SPEAKER =
+  '<path d="M4 9h4l5-4v14l-5-4H4Z"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/>';
+const NOTE =
+  '<path d="M9 18V5l10-2v13"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>';
 
 try {
   time.textContent = "Загрузка…";
@@ -27,6 +33,32 @@ try {
   const dialog = document.querySelector("dialog")!;
   dialog.oncancel = (event) => event.preventDefault();
   document.getElementById("again")!.onclick = () => location.reload();
+  const audio = new GameAudio(typeof localStorage === "undefined" ? null : localStorage);
+  const toggles = [
+    ["sfx-toggle", () => audio.settings.sfx, (on: boolean) => audio.setSfx(on), SPEAKER],
+    ["music-toggle", () => audio.settings.music, (on: boolean) => audio.setMusic(on), NOTE],
+  ] as const;
+  for (const [id, get, set, icon] of toggles) {
+    const button = document.getElementById(id)!;
+    button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}<path class="slash" d="M4 4 20 20"/></svg>`;
+    const show = () => {
+      button.setAttribute("aria-pressed", String(get()));
+      button.classList.toggle("off", !get());
+    };
+    button.onclick = () => {
+      audio.unlock();
+      set(!get());
+      show();
+    };
+    show();
+  }
+  // Браузер разрешает звук только после действия игрока.
+  window.addEventListener("pointerdown", () => audio.unlock(), { capture: true });
+  window.addEventListener("keydown", () => audio.unlock(), { capture: true });
+  document.addEventListener("visibilitychange", () => audio.setHidden(document.hidden));
+  let crowns = { player: 0, enemy: 0 };
+  let overtime = false;
+  let finished = false;
   const updateScore = () => {
     const seconds = match.secondsLeft;
     time.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
@@ -37,6 +69,19 @@ try {
         : "";
     for (const side of ["player", "enemy"] as const)
       document.getElementById(side)!.textContent = String(match.crowns[side]);
+    if (match.crowns.player + match.crowns.enemy > crowns.player + crowns.enemy)
+      audio.play("crown");
+    crowns = { ...match.crowns };
+    if (match.overtime && !overtime) {
+      overtime = true;
+      audio.setTense(true);
+      audio.play("overtime");
+    }
+    if (match.result && !finished) {
+      finished = true;
+      audio.stopMusic();
+      audio.play(match.result === "player" ? "victory" : "defeat");
+    }
     if (match.result) {
       document.getElementById("result")!.textContent = {
         player: "Победа",
@@ -53,18 +98,56 @@ try {
   const pending: GameCommand[] = [];
   const canvas = document.querySelector("canvas")!;
   const view = new ArenaView(canvas, grid, models);
+  const attackSounds: Record<string, SoundName> = {
+    "rune-guard": "sword",
+    "rat-pack": "bite",
+    "stone-golem": "golem",
+    griffin: "griffin",
+    crossbowman: "crossbow",
+    tower: "arrow",
+    king: "arrow",
+    "rune-obelisk": "orb",
+  };
+  view.onEvent = (event) => {
+    switch (event.type) {
+      case "spawn":
+        return audio.play("spawn");
+      case "attack": {
+        const sound = attackSounds[event.id];
+        return sound && audio.play(sound);
+      }
+      case "impact":
+        return audio.play("impact");
+      case "death":
+        return audio.play("death");
+      case "tower-destroyed":
+        return audio.play("tower");
+      case "building-destroyed":
+        return audio.play("building");
+      case "fireball":
+        return audio.play("whistle", 1);
+      case "explosion":
+        return audio.play("explosion");
+    }
+  };
   const toggle = document.querySelector("input")!;
   toggle.onchange = () => view.setShowPlacement(toggle.checked);
   let dragging: Card | null = null;
   const updateHand = mountHand(
     sim.players.player,
     (card) => {
+      if (card && !dragging) audio.play("pick");
       dragging = card;
-      if (!card) info.textContent = "Перетащите карту на поле";
+      if (!card) {
+        info.textContent = "Перетащите карту на поле";
+        document.body.classList.remove("over-arena");
+      }
       view.setShowPlacement(!!card || toggle.checked, card);
     },
     (handIndex, x, y) => {
-      const hit = view.pick(x, y);
+      const raw = view.pick(x, y, true);
+      const hit = raw && view.snap(raw);
+      if (!match.result && hit) audio.play("place");
       if (!match.result && hit)
         pending.push({
           type: "play_card",
@@ -78,7 +161,11 @@ try {
   updateHand();
 
   window.addEventListener("pointermove", (e) => {
-    const hit = view.pick(e.clientX, e.clientY);
+    const raw = view.pick(e.clientX, e.clientY, !!dragging);
+    // Карту нельзя «увести» туда, где ставить нельзя: призрак остаётся на краю зоны.
+    const hit = raw && dragging ? view.snap(raw) : raw;
+    view.setGhost(dragging ? hit : null);
+    document.body.classList.toggle("over-arena", !!dragging && !!hit);
     const cell = hit?.cell;
     const valid =
       hit &&

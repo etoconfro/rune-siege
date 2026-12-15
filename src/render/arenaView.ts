@@ -1,7 +1,11 @@
-import { griffinPlaceholder, type Actor, type Models } from "./models";
+import { griffinPlaceholder, type Animated, type Models } from "./models";
 import { Indicators } from "./indicators";
 import { landscape } from "./scenery";
 import { facing, targetPosition } from "./facing";
+import { nearestAllowed, type GroundPoint } from "./placement";
+import { Effects } from "./effects";
+import { TICK_RATE } from "../sim/core";
+import { nearestEnemy } from "../sim/combat";
 import type { BattleGrid } from "../sim/navigation";
 import type { Tower } from "../sim/combat";
 import type { Card } from "../sim/cards";
@@ -18,8 +22,28 @@ import {
   worldToCell,
   type GridPos,
   type SimPos,
+  type Side,
   type Terrain,
 } from "../shared/grid";
+
+/** События боя для звука. Отрисовка сообщает о них, когда показывает. */
+export type ViewEvent =
+  | { type: "spawn"; id: string; side: Side; pos: THREE.Vector3 }
+  | { type: "attack"; id: string; side: Side; pos: THREE.Vector3 }
+  | { type: "impact"; id: string; pos: THREE.Vector3 }
+  | { type: "death"; id: string; side: Side; pos: THREE.Vector3 }
+  | { type: "tower-destroyed"; king: boolean; side: Side; pos: THREE.Vector3 }
+  | { type: "building-destroyed"; pos: THREE.Vector3 }
+  | { type: "fireball"; pos: THREE.Vector3 }
+  | { type: "explosion"; pos: THREE.Vector3 };
+
+/** Цель удара, запомненная до шага симуляции: после удара она может исчезнуть. */
+interface Aim {
+  pos: SimPos;
+  height: number;
+}
+
+const easeOutBack = (t: number) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
 
 const TERRAIN_COLORS: Record<Terrain, number> = {
   ground: 0x68ac61,
@@ -63,9 +87,19 @@ export function arenaFrame(
 
 interface Pawn {
   root: THREE.Group;
-  actor?: Actor;
+  actor?: Animated;
   dying?: number;
   readyAt: number;
+  hp: number;
+  bornAt: number;
+  hitAt: number;
+}
+
+/** Башня или здание: что было на прошлом кадре, чтобы заметить выстрел и урон. */
+interface Watch {
+  hp: number;
+  readyAt: number;
+  hitAt: number;
 }
 
 export interface CellPick {
@@ -94,6 +128,7 @@ export class ArenaView {
     private readonly grid: BattleGrid,
     private readonly models: Models,
   ) {
+    this.fx = new Effects(this.scene, this.camera, canvas);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.scene.background = new THREE.Color(0x182b37);
@@ -167,6 +202,7 @@ export class ArenaView {
   private placement() {
     this.revision = this.grid.revision;
     this.placementSet.clear();
+    this.placementCenters.length = 0;
     for (let row = 0; row < this.grid.cfg.height; row++)
       for (let col = 0; col < this.grid.cfg.width; col++) {
         const c = { col, row };
@@ -174,13 +210,17 @@ export class ArenaView {
           this.selected
             ? this.grid.canPlay(this.selected, cellCenter(c, this.grid.cfg), "player")
             : this.grid.canPlaceUnit(c, "player")
-        )
+        ) {
           this.placementSet.add(this.index(c));
+          const w = cellToWorld(c, this.grid.cfg);
+          this.placementCenters.push({ x: w.x, z: w.z });
+        }
       }
   }
 
   setShowPlacement(show: boolean, card: Card | null = null): void {
     this.selected = card;
+    if (!card) this.setGhost(null);
     this.aim.visible = false;
     this.footprint.clear();
     this.placement();
@@ -188,9 +228,37 @@ export class ArenaView {
     this.refreshColors();
   }
 
-  /** Экранные координаты (px внутри canvas) → клетка. null, если мимо арены. */
-  pick(clientX: number, clientY: number): CellPick | null {
+  /**
+   * Куда встанет выбранная карта, если отпустить её над точкой hit. Если там ставить
+   * нельзя, призрак прижимается к ближайшему краю разрешённой зоны. null — некуда.
+   */
+  snap(hit: CellPick): CellPick | null {
+    const card = this.selected;
+    if (!card || card.type === "spell") return hit;
+    if (this.placementSet.has(this.index(hit.cell))) return hit;
+    const point = nearestAllowed(
+      { x: hit.world.x, z: hit.world.z },
+      this.placementCenters,
+      this.grid.cfg.cellSize,
+      card.type === "building",
+    );
+    if (!point) return null;
+    const world = new THREE.Vector3(point.x, 0, point.z);
+    const cell = worldToCell(world, this.grid.cfg);
+    return cell ? { cell, world } : null;
+  }
+
+  /**
+   * Экранные координаты → клетка. null, если мимо арены. clamp — курсор над холстом,
+   * но за краем поля (например, над деревьями): берём ближайшую клетку на краю.
+   */
+  pick(clientX: number, clientY: number, clamp = false): CellPick | null {
     const rect = this.canvas.getBoundingClientRect();
+    if (
+      clamp &&
+      (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom)
+    )
+      return null;
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
@@ -198,6 +266,13 @@ export class ArenaView {
     this.raycaster.setFromCamera(ndc, this.camera);
     const hit = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(this.groundPlane, hit)) return null;
+    if (clamp) {
+      const { width, height, cellSize } = this.grid.cfg;
+      const hx = (width * cellSize) / 2 - 0.01,
+        hz = (height * cellSize) / 2 - 0.01;
+      hit.x = THREE.MathUtils.clamp(hit.x, -hx, hx);
+      hit.z = THREE.MathUtils.clamp(hit.z, -hz, hz);
+    }
     const cell = worldToCell({ x: hit.x, y: hit.y, z: hit.z }, this.grid.cfg);
     return cell ? { cell, world: hit } : null;
   }
@@ -219,6 +294,78 @@ export class ArenaView {
     this.refreshColors();
   }
 
+  private readonly placementCenters: GroundPoint[] = [];
+  private ghost?: { id: string; root: THREE.Group; actors: Animated[] };
+  private readonly ghosts = new Map<string, { root: THREE.Group; actors: Animated[] }>();
+
+  /** Полупрозрачный боец или здание там, где карта встанет. null — спрятать. */
+  setGhost(target: CellPick | null): void {
+    const card = this.selected;
+    if (this.ghost && (!card || !target || this.ghost.id !== card.id))
+      this.ghost.root.visible = false;
+    if (!card || !target || card.type === "spell") return;
+    let ghost = this.ghosts.get(card.id);
+    if (!ghost) {
+      ghost = this.makeGhost(card);
+      this.ghosts.set(card.id, ghost);
+      this.scene.add(ghost.root);
+    }
+    this.ghost = { id: card.id, ...ghost };
+    ghost.root.visible = true;
+    if (card.type === "building") {
+      const anchor = buildingFootprint(target.cell, card.building.size);
+      const cells = rectCells(anchor);
+      const a = cellToWorld(cells[0]!, this.grid.cfg),
+        b = cellToWorld(cells[cells.length - 1]!, this.grid.cfg);
+      ghost.root.position.set((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    } else
+      ghost.root.position.set(
+        target.world.x,
+        card.unit.movement === "air" ? 2.25 : 0,
+        target.world.z,
+      );
+  }
+
+  private makeGhost(card: Card) {
+    const root = new THREE.Group();
+    const actors: Animated[] = [];
+    const parts: THREE.Object3D[] = [];
+    if (card.type === "building") parts.push(this.obelisk("player"));
+    else if (card.type === "unit") {
+      for (let member = 0; member < card.count; member++) {
+        const actor = this.models.actor(card.id);
+        const body =
+          actor?.body ?? this.placeholderFor(card.id, card.unit.movement, card.count, "player");
+        if (actor) actors.push(actor);
+        if (card.count > 1)
+          body.position.add(
+            new THREE.Vector3(member % 2 === 0 ? -0.49 : 0.49, 0, member < 2 ? -0.57 : 0.57),
+          );
+        parts.push(body);
+      }
+    }
+    for (const part of parts) {
+      part.traverse((node) => {
+        if (!(node instanceof THREE.Mesh)) return;
+        node.castShadow = false;
+        const fade = (m: THREE.Material) => {
+          const copy = m.clone();
+          copy.transparent = true;
+          copy.opacity = 0.55;
+          copy.depthWrite = false;
+          return copy;
+        };
+        node.material = Array.isArray(node.material)
+          ? node.material.map(fade)
+          : fade(node.material);
+      });
+      root.add(part);
+    }
+    root.rotation.y = Math.PI;
+    root.visible = false;
+    return { root, actors };
+  }
+
   private readonly cylinder = new THREE.CylinderGeometry(0.36, 0.36, 0.9, 20);
   private readonly materials = {
     player: new THREE.MeshLambertMaterial({ color: 0x205aff }),
@@ -229,6 +376,14 @@ export class ArenaView {
   private readonly pawns = new Map<number, Pawn>();
   private readonly obelisks = new Map<number, THREE.Object3D>();
   private readonly indicators = new Indicators(this.scene, this.camera);
+  private readonly fx: Effects;
+  /** Подписка на события боя (звук). */
+  onEvent?: (event: ViewEvent) => void;
+  private tick = 0;
+  private readonly cameraBase = new THREE.Vector3();
+  private readonly watched = new Map<object, Watch>();
+  private readonly shots = new Map<object, Aim>();
+  private readonly buildingBorn = new Map<number, number>();
   private lastFrame = performance.now();
   private readonly cube = new THREE.BoxGeometry();
   private readonly boulder = new THREE.DodecahedronGeometry(0.7);
@@ -270,11 +425,28 @@ export class ArenaView {
       mesh.renderOrder = 3;
       this.scene.add(mesh);
       this.markers.set(spell.id, { mesh });
+      const target = new THREE.Vector3(w.x, 0, w.z);
+      this.fx.fireball(
+        target,
+        performance.now(),
+        ((spell.detonateAt - this.tick) / TICK_RATE) * 1000,
+      );
+      this.onEvent?.({ type: "fireball", pos: target });
     }
     const now = performance.now();
     for (const [id, marker] of this.markers) {
-      if (spells.some((s) => s.id === id)) continue;
+      if (spells.some((s) => s.id === id)) {
+        // Метка цели пульсирует, пока летит огненный шар.
+        marker.mesh.material.opacity = 0.55 + 0.35 * Math.sin(now / 70);
+        continue;
+      }
       const { mesh } = marker;
+      if (marker.start === undefined) {
+        const pos = new THREE.Vector3(mesh.position.x, 0, mesh.position.z);
+        this.fx.explosion(pos, mesh.scale.x, now, 0.3);
+        this.fx.scorch(pos, mesh.scale.x, now);
+        this.onEvent?.({ type: "explosion", pos });
+      }
       marker.start ??= now;
       mesh.geometry = this.disk;
       mesh.material.color.setHex(0xffcf59);
@@ -298,11 +470,16 @@ export class ArenaView {
     const now = performance.now();
     const delta = (now - this.lastFrame) / 1000;
     this.lastFrame = now;
+    if (this.ghost?.root.visible) for (const a of this.ghost.actors) a.update(delta, false, 0);
     this.indicators.begin(units.length, towers.length + buildings.length);
     for (const [id, mesh] of this.obelisks) {
       if (!buildings.some((b) => b.id === id)) {
+        this.fx.puff(mesh.position.clone().setY(0.6), 12, 0x9aa0ab);
+        this.fx.debris(mesh.position, 10, 1.4, 0x6b7280);
+        this.onEvent?.({ type: "building-destroyed", pos: mesh.position.clone() });
         mesh.removeFromParent();
         this.obelisks.delete(id);
+        this.buildingBorn.delete(id);
       }
     }
     for (const b of buildings) {
@@ -313,7 +490,23 @@ export class ArenaView {
         mesh.position.set(w.x, 0, w.z);
         this.obelisks.set(b.id, mesh);
         this.scene.add(mesh);
+        this.buildingBorn.set(b.id, now);
+        this.fx.dust(mesh.position, 14, 1.3);
+        this.onEvent?.({
+          type: "spawn",
+          id: "rune-obelisk",
+          side: b.side,
+          pos: mesh.position.clone(),
+        });
       }
+      // Здание опускается с небольшой высоты и пружинит.
+      const t = Math.min(1, (now - this.buildingBorn.get(b.id)!) / 280);
+      mesh.position.y = (1 - t) * 2.5;
+      const top = mesh.position.clone().setY(2.7);
+      this.watch(b, b.hp, b.readyAt, top, b.side, "rune-obelisk", now);
+      const hit = this.watched.get(b)!;
+      const shake = Math.max(0, 1 - (now - hit.hitAt) / 140);
+      mesh.scale.set(1 + 0.06 * shake, 1 - 0.08 * shake, 1 + 0.06 * shake);
       this.indicators.health(mesh.position, b.hp / b.maxHp, 3.5, 2);
     }
     for (const tower of towers) {
@@ -323,10 +516,31 @@ export class ArenaView {
       const { root, bar } = visual;
       const label = this.labels.get(slot)!;
       if (tower.hp > 0) {
+        const kind = slot.kind === "king" ? "king" : "tower";
+        const top = root.position.clone().setY(bar - 1.2);
+        this.watch(tower, tower.hp, tower.readyAt, top, tower.side, kind, now);
+        const hit = this.watched.get(tower)!;
+        const shake = Math.max(0, 1 - (now - hit.hitAt) / 140);
+        root.children[0]?.position.set(
+          (Math.random() - 0.5) * 0.12 * shake,
+          0,
+          (Math.random() - 0.5) * 0.12 * shake,
+        );
         this.indicators.health(root.position, tower.hp / tower.maxHp, bar, slot.area.width - 0.3);
         if (label.textContent !== String(tower.hp)) label.textContent = String(tower.hp);
         continue;
       }
+      const king = slot.kind === "king";
+      this.fx.explosion(root.position, king ? 3 : 2.3, now, king ? 0.9 : 0.65);
+      this.fx.debris(root.position, king ? 40 : 28, slot.area.width);
+      this.fx.puff(root.position.clone().setY(1.5), 18, 0x7a7470);
+      this.onEvent?.({
+        type: "tower-destroyed",
+        king,
+        side: tower.side,
+        pos: root.position.clone(),
+      });
+      this.watched.delete(tower);
       label.remove();
       this.labels.delete(slot);
       this.towers.delete(slot);
@@ -348,6 +562,14 @@ export class ArenaView {
     const alive = new Set(units.map((u) => u.id));
     for (const [id, pawn] of this.pawns) {
       if (alive.has(id)) continue;
+      if (pawn.dying === undefined)
+        this.onEvent?.({
+          type: "death",
+          id: pawn.root.userData.card as string,
+          side: pawn.root.userData.side as Side,
+          pos: pawn.root.position.clone(),
+        });
+      if (!pawn.actor) pawn.dying = now;
       if (pawn.actor) {
         if (pawn.dying === undefined) {
           pawn.dying = now;
@@ -359,6 +581,7 @@ export class ArenaView {
         }
         pawn.actor.dispose();
       }
+      this.fx.puff(pawn.root.position.clone().setY(Math.max(0.3, pawn.root.position.y)));
       pawn.root.removeFromParent();
       this.pawns.delete(id);
     }
@@ -366,20 +589,39 @@ export class ArenaView {
       let pawn = this.pawns.get(unit.id);
       if (!pawn) {
         const root = new THREE.Group();
-        const actor = this.models.actor(unit.card.id);
+        const actor = this.models.actor(unit.card.id, unit.side);
         root.add(actor?.body ?? this.placeholder(unit));
         root.rotation.y = unit.side === "player" ? Math.PI : 0;
+        root.userData = { card: unit.card.id, side: unit.side };
         this.scene.add(root);
-        pawn = { root, actor, readyAt: 0 };
+        pawn = { root, actor, readyAt: 0, hp: unit.hp, bornAt: now, hitAt: -1e9 };
         this.pawns.set(unit.id, pawn);
+        const ground = simToWorld(unit.pos);
+        const at = new THREE.Vector3(ground.x, 0, ground.z);
+        if (unit.movement === "air") this.fx.sparks(at.setY(2.2), 0xfff4d0, 10, 2.5);
+        else if (unit.member === 0 || unit.card.count === 1)
+          this.fx.dust(at, 12, unit.card.count > 1 ? 1.4 : 1);
+        if (unit.member === 0 || unit.card.count === 1)
+          this.onEvent?.({ type: "spawn", id: unit.card.id, side: unit.side, pos: at });
       }
+      if (unit.hp < pawn.hp) {
+        this.fx.damage(
+          pawn.root.position.clone().setY(pawn.root.position.y + 2),
+          pawn.hp - unit.hp,
+          now,
+        );
+        pawn.hitAt = now;
+      }
+      pawn.hp = unit.hp;
       const { root, actor } = pawn;
       const { previous, pos } = unit;
       const moving = previous.x !== pos.x || previous.y !== pos.y;
       if (unit.readyAt > pawn.readyAt) {
-        const target =
-          this.directions.get(unit.id) ?? targetPosition(unit, units, towers, buildings);
+        const aim = this.directions.get(unit.id);
+        const target = aim?.pos ?? targetPosition(unit, units, towers, buildings);
         if (target) root.rotation.y = facing(pos, target, root.rotation.y);
+        if (pawn.readyAt > 0 || unit.readyAt > 0)
+          this.attackEffect(unit, root, aim ?? (target && { pos: target, height: 1 }), now);
         pawn.readyAt = unit.readyAt;
       } else if (moving) root.rotation.y = facing(previous, pos, root.rotation.y);
       actor?.update(delta, moving, unit.readyAt, unit.speed);
@@ -394,6 +636,12 @@ export class ArenaView {
         air ? 2.25 : 0,
       );
       root.position.set(w.x, w.y, w.z);
+      // Появление: боец «приземляется» и пружинит. Попадание: короткое сплющивание.
+      const born = Math.min(1, (now - pawn.bornAt) / 260);
+      const hit = Math.max(0, 1 - (now - pawn.hitAt) / 130);
+      const grow = 0.3 + 0.7 * easeOutBack(born);
+      root.position.y += (1 - born) * 1.2;
+      root.scale.set(grow * (1 + 0.1 * hit), grow * (1 - 0.14 * hit), grow * (1 + 0.1 * hit));
       if (rat) {
         root.position.x += unit.member % 2 === 0 ? -0.49 : 0.49;
         root.position.z += unit.member < 2 ? -0.57 : 0.57;
@@ -407,24 +655,106 @@ export class ArenaView {
       );
     }
     this.directions.clear();
+    this.shots.clear();
     this.indicators.finish();
+    this.fx.update(Math.min(delta, 0.1), now);
+    this.camera.position.copy(this.cameraBase).add(this.fx.shakeOffset);
     this.renderer.render(this.scene, this.camera);
   }
 
   private readonly ruins: THREE.Group[] = [];
-  private readonly directions = new Map<number, SimPos>();
+  private readonly directions = new Map<number, Aim>();
   beforeTick(
     units: readonly Unit[],
     towers: readonly Tower[],
     buildings: readonly Building[],
     tick: number,
   ) {
+    this.tick = tick;
+    const height = (pos: SimPos) => {
+      const unit = units.find((u) => u.pos === pos);
+      return !unit ? 2 : unit.movement === "air" ? 2.9 : unit.card.count > 1 ? 0.45 : 1.1;
+    };
     // После смертельного удара цель уже исчезнет из массива симуляции.
     for (const u of units) {
       if (u.readyAt > tick) continue;
       const target = targetPosition(u, units, towers, buildings);
-      if (target) this.directions.set(u.id, target);
+      if (target) this.directions.set(u.id, { pos: target, height: height(target) });
     }
+    // Башни и здания стреляют в ближайшего врага в радиусе — как в симуляции.
+    for (const source of [...towers, ...buildings]) {
+      if (source.hp <= 0 || source.readyAt > tick) continue;
+      const enemy = nearestEnemy(source, units, source.attackRadius);
+      if (enemy) this.shots.set(source, { pos: enemy.pos, height: height(enemy.pos) });
+    }
+  }
+
+  /** Урон и выстрелы башни или здания по сравнению с прошлым кадром. */
+  private watch(
+    key: object,
+    hp: number,
+    readyAt: number,
+    top: THREE.Vector3,
+    side: Side,
+    id: string,
+    now: number,
+  ) {
+    let w = this.watched.get(key);
+    if (!w) {
+      w = { hp, readyAt, hitAt: -1e9 };
+      this.watched.set(key, w);
+    }
+    if (hp < w.hp) {
+      this.fx.damage(top.clone().setY(top.y + 1.4), w.hp - hp, now, true);
+      w.hitAt = now;
+    }
+    if (readyAt > w.readyAt) {
+      const aim = this.shots.get(key);
+      if (aim) {
+        const world = simToWorld(aim.pos, aim.height);
+        const to = new THREE.Vector3(world.x, world.y, world.z);
+        const kind = id === "rune-obelisk" ? "orb" : "arrow";
+        this.fx.projectile(kind, top, to, now, () => {
+          this.fx.sparks(to, kind === "orb" ? 0xffd77a : 0xfff0c0, 7, 3);
+          this.onEvent?.({ type: "impact", id, pos: to });
+        });
+      }
+      this.onEvent?.({ type: "attack", id, side, pos: top.clone() });
+    }
+    w.hp = hp;
+    w.readyAt = readyAt;
+  }
+
+  /** Выстрел или удар бойца: болт, искры, ударная волна голема. */
+  private attackEffect(
+    unit: Readonly<Unit>,
+    root: THREE.Object3D,
+    aim: Aim | undefined,
+    now: number,
+  ) {
+    const id = unit.card.id;
+    this.onEvent?.({ type: "attack", id, side: unit.side, pos: root.position.clone() });
+    if (!aim) return;
+    const world = simToWorld(aim.pos, aim.height);
+    const to = new THREE.Vector3(world.x, world.y, world.z);
+    if (id === "crossbowman") {
+      const from = root.position.clone().setY(root.position.y + 1.5);
+      this.fx.projectile("bolt", from, to, now, () => {
+        this.fx.sparks(to, 0xfff0c0, 6, 2.5);
+        this.onEvent?.({ type: "impact", id, pos: to });
+      });
+      return;
+    }
+    if (id === "stone-golem") {
+      const ground = to.clone().lerp(root.position, 0.35).setY(0);
+      this.fx.shockwave(ground, 2.4, now);
+      this.fx.dust(ground, 12, 1.4, 0xb8a68a);
+      this.fx.shake(0.12);
+      return;
+    }
+    if (id === "rat-pack") this.fx.sparks(to, 0xff8a7a, 4, 2);
+    else if (id === "griffin") this.fx.sparks(to, 0xfffbe8, 8, 3.5);
+    else this.fx.sparks(to, 0xfff0b0, 9, 4);
   }
 
   private readonly obeliskTemplates = new Map<Building["side"], THREE.Group>();
@@ -443,7 +773,7 @@ export class ArenaView {
       rune.position.set(0, 1.96, 0.35);
       model.add(rune);
       this.obeliskTemplates.set(side, model);
-      return model;
+      return model.clone();
     }
     const group = new THREE.Group();
     const mesh = new THREE.Mesh(this.stone, this.materials[side]);
@@ -463,12 +793,19 @@ export class ArenaView {
   }
 
   private placeholder(unit: Readonly<Unit>) {
-    if (unit.movement === "air") return this.flyers[unit.side].clone();
-    const golem = unit.card.id === "stone-golem";
-    const mesh = new THREE.Mesh(golem ? this.boulder : this.cylinder, this.materials[unit.side]);
-    mesh.scale.setScalar(
-      1.6 * (unit.card.count > 1 ? 0.5 : unit.card.id === "crossbowman" ? 0.8 : 1),
-    );
+    return this.placeholderFor(unit.card.id, unit.movement, unit.card.count, unit.side);
+  }
+
+  private placeholderFor(
+    id: string,
+    movement: Unit["movement"],
+    count: number,
+    side: Unit["side"],
+  ) {
+    if (movement === "air") return this.flyers[side].clone();
+    const golem = id === "stone-golem";
+    const mesh = new THREE.Mesh(golem ? this.boulder : this.cylinder, this.materials[side]);
+    mesh.scale.setScalar(1.6 * (count > 1 ? 0.5 : id === "crossbowman" ? 0.8 : 1));
     mesh.position.y = golem ? 1.26 : 0.45 * mesh.scale.y;
     if (golem) {
       for (const sign of [-1, 1]) {
@@ -582,6 +919,7 @@ export class ArenaView {
     const dist = 60;
     this.camera.position.set(0, dist * Math.sin(pitch), dist * Math.cos(pitch));
     this.camera.lookAt(0, 0, 0);
+    this.cameraBase.copy(this.camera.position);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     // Камера неподвижна. Пересчитываем экранные позиции подписей только при изменении размера.

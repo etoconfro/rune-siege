@@ -1,0 +1,653 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+
+/**
+ * Эффекты боя. Только показ: всё, что здесь происходит, уже случилось в симуляции.
+ * Частицы, снаряды, кольца и пятна берутся из заранее созданных пулов, поэтому за матч
+ * ничего не копится и число вызовов отрисовки не растёт с количеством эффектов.
+ */
+
+const rand = (min: number, max: number) => min + Math.random() * (max - min);
+
+/** Пул частиц в одном InstancedMesh. glow — светящиеся (сложение цветов), иначе — дым и пыль. */
+class Particles {
+  readonly mesh: THREE.InstancedMesh;
+  private readonly capacity: number;
+  private readonly pos: Float32Array;
+  private readonly vel: Float32Array;
+  private readonly spin: Float32Array;
+  private readonly life: Float32Array;
+  private readonly maxLife: Float32Array;
+  private readonly size: Float32Array;
+  private readonly grow: Float32Array;
+  private readonly gravity: Float32Array;
+  private readonly drag: Float32Array;
+  private readonly colors: THREE.Color[] = [];
+  private next = 0;
+  private alive = 0;
+  private readonly dummy = new THREE.Object3D();
+  private readonly tint = new THREE.Color();
+
+  constructor(
+    scene: THREE.Scene,
+    geometry: THREE.BufferGeometry,
+    material: THREE.Material,
+    capacity: number,
+    private readonly glow: boolean,
+  ) {
+    this.capacity = capacity;
+    this.mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+    this.mesh.renderOrder = glow ? 5 : 1;
+    const f = (n: number) => new Float32Array(capacity * n);
+    this.pos = f(3);
+    this.vel = f(3);
+    this.spin = f(1);
+    this.life = f(1);
+    this.maxLife = f(1);
+    this.size = f(1);
+    this.grow = f(1);
+    this.gravity = f(1);
+    this.drag = f(1);
+    for (let i = 0; i < capacity; i++) this.colors.push(new THREE.Color());
+    this.mesh.setColorAt(0, this.tint);
+    scene.add(this.mesh);
+  }
+
+  spawn(
+    p: THREE.Vector3,
+    v: THREE.Vector3,
+    color: THREE.ColorRepresentation,
+    life: number,
+    size: number,
+    { grow = 0, gravity = 0, drag = 0 } = {},
+  ) {
+    // Если пул заполнен, заменяем самую старую частицу.
+    const i = this.next;
+    this.next = (this.next + 1) % this.capacity;
+    this.alive = Math.min(this.capacity, this.alive + 1);
+    this.pos.set([p.x, p.y, p.z], i * 3);
+    this.vel.set([v.x, v.y, v.z], i * 3);
+    this.spin[i] = rand(-6, 6);
+    this.life[i] = life;
+    this.maxLife[i] = life;
+    this.size[i] = size;
+    this.grow[i] = grow;
+    this.gravity[i] = gravity;
+    this.drag[i] = drag;
+    this.colors[i]!.set(color);
+  }
+
+  update(dt: number) {
+    const m = this.mesh;
+    let n = 0;
+    if (!this.alive) {
+      m.count = 0;
+      return;
+    }
+    let anyAlive = 0;
+    for (let i = 0; i < this.capacity; i++) {
+      if (this.life[i]! <= 0) continue;
+      this.life[i]! -= dt;
+      if (this.life[i]! <= 0) continue;
+      anyAlive++;
+      const k = i * 3;
+      const damp = Math.max(0, 1 - this.drag[i]! * dt);
+      this.vel[k]! *= damp;
+      this.vel[k + 2]! *= damp;
+      this.vel[k + 1] = this.vel[k + 1]! * damp - this.gravity[i]! * dt;
+      this.pos[k]! += this.vel[k]! * dt;
+      this.pos[k + 1]! += this.vel[k + 1]! * dt;
+      this.pos[k + 2]! += this.vel[k + 2]! * dt;
+      // Частицы с тяжестью останавливаются на земле: обломки, а не дождь сквозь поле.
+      if (this.gravity[i]! > 0 && this.pos[k + 1]! < 0.08) {
+        this.pos[k + 1] = 0.08;
+        this.vel[k + 1] = Math.abs(this.vel[k + 1]!) * 0.25;
+        this.vel[k]! *= 0.6;
+        this.vel[k + 2]! *= 0.6;
+      }
+      const t = 1 - this.life[i]! / this.maxLife[i]!;
+      // Светящиеся гаснут цветом, дым и пыль — размером к концу жизни.
+      const scale = this.size[i]! * (1 + this.grow[i]! * t) * (this.glow ? 1 : 1 - t * t);
+      const d = this.dummy;
+      d.position.set(this.pos[k]!, this.pos[k + 1]!, this.pos[k + 2]!);
+      d.rotation.set(this.spin[i]! * t, this.spin[i]! * t * 0.7, 0);
+      d.scale.setScalar(Math.max(0.001, scale));
+      d.updateMatrix();
+      m.setMatrixAt(n, d.matrix);
+      this.tint.copy(this.colors[i]!);
+      if (this.glow) this.tint.multiplyScalar(1 - t);
+      m.setColorAt(n, this.tint);
+      n++;
+    }
+    this.alive = anyAlive;
+    m.count = n;
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+  }
+}
+
+/** Плоские объекты на земле с собственной прозрачностью: ударные волны и следы ожога. */
+class Decals {
+  private readonly items: {
+    mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
+    start: number;
+    duration: number;
+    from: number;
+    to: number;
+    opacity: number;
+  }[] = [];
+  private next = 0;
+
+  constructor(
+    scene: THREE.Scene,
+    geometry: THREE.BufferGeometry,
+    count: number,
+    additive: boolean,
+    y: number,
+  ) {
+    for (let i = 0; i < count; i++) {
+      const mesh = new THREE.Mesh(
+        geometry,
+        new THREE.MeshBasicMaterial({
+          transparent: true,
+          depthWrite: false,
+          blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+          side: THREE.DoubleSide,
+        }),
+      );
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = y;
+      mesh.visible = false;
+      mesh.renderOrder = additive ? 4 : 0;
+      scene.add(mesh);
+      this.items.push({ mesh, start: 0, duration: 1, from: 1, to: 1, opacity: 1 });
+    }
+  }
+
+  show(
+    pos: THREE.Vector3,
+    color: THREE.ColorRepresentation,
+    opacity: number,
+    duration: number,
+    from: number,
+    to: number,
+    now: number,
+  ) {
+    const item = this.items[this.next]!;
+    this.next = (this.next + 1) % this.items.length;
+    Object.assign(item, { start: now, duration, from, to, opacity });
+    item.mesh.position.x = pos.x;
+    item.mesh.position.z = pos.z;
+    item.mesh.material.color.set(color);
+    item.mesh.visible = true;
+  }
+
+  update(now: number) {
+    for (const item of this.items) {
+      if (!item.mesh.visible) continue;
+      const t = (now - item.start) / item.duration;
+      if (t >= 1) {
+        item.mesh.visible = false;
+        continue;
+      }
+      const ease = 1 - (1 - t) ** 3;
+      item.mesh.scale.setScalar(item.from + (item.to - item.from) * ease);
+      item.mesh.material.opacity = item.opacity * (1 - t) ** 1.5;
+    }
+  }
+}
+
+export type ProjectileKind = "bolt" | "arrow" | "orb";
+
+interface Flight {
+  kind: ProjectileKind;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  start: number;
+  duration: number;
+  arc: number;
+  onHit?: () => void;
+}
+
+interface Meteor {
+  group: THREE.Group;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  start: number;
+  duration: number;
+}
+
+interface Floater {
+  el: HTMLSpanElement;
+  pos: THREE.Vector3;
+  start: number;
+}
+
+const FLOATER_MS = 650;
+
+export class Effects {
+  private readonly glow: Particles;
+  private readonly smokePool: Particles;
+  private readonly debrisPool: Particles;
+  private readonly rings: Decals;
+  private readonly scorches: Decals;
+  private readonly bolts: THREE.InstancedMesh;
+  private readonly orbs: THREE.InstancedMesh;
+  private readonly flights: Flight[] = [];
+  private readonly meteors: Meteor[] = [];
+  private readonly meteorPool: THREE.Group[] = [];
+  private readonly flash = new THREE.PointLight(0xffa040, 0, 12, 1.6);
+  private flashStart = -1e9;
+  private flashPower = 0;
+  private trauma = 0;
+  private readonly calm =
+    typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  readonly shakeOffset = new THREE.Vector3();
+  private readonly floaters: Floater[] = [];
+  private readonly layer?: HTMLDivElement;
+  private readonly dummy = new THREE.Object3D();
+  private readonly tmp = new THREE.Vector3();
+  private readonly tmp2 = new THREE.Vector3();
+
+  constructor(
+    private readonly scene: THREE.Scene,
+    private readonly camera: THREE.Camera,
+    private readonly canvas?: HTMLCanvasElement,
+  ) {
+    const blob = new THREE.IcosahedronGeometry(0.5, 0);
+    this.glow = new Particles(
+      scene,
+      blob,
+      new THREE.MeshBasicMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+      600,
+      true,
+    );
+    this.smokePool = new Particles(
+      scene,
+      new THREE.IcosahedronGeometry(0.5, 1),
+      new THREE.MeshLambertMaterial({ flatShading: true }),
+      500,
+      false,
+    );
+    this.debrisPool = new Particles(
+      scene,
+      new THREE.BoxGeometry(0.5, 0.5, 0.5),
+      new THREE.MeshLambertMaterial(),
+      200,
+      false,
+    );
+    this.debrisPool.mesh.castShadow = true;
+    this.rings = new Decals(scene, new THREE.RingGeometry(0.82, 1, 48), 12, true, 0.09);
+    this.scorches = new Decals(scene, new THREE.CircleGeometry(1, 32), 8, false, 0.07);
+
+    // Болт: древко и наконечник, вдоль +Z. Цвета в вершинах — один вызов на все болты.
+    const paint = (g: THREE.BufferGeometry, hex: number) => {
+      const c = new THREE.Color(hex);
+      const n = g.getAttribute("position").count;
+      const a = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) c.toArray(a, i * 3);
+      g.setAttribute("color", new THREE.BufferAttribute(a, 3));
+      return g;
+    };
+    const shaft = paint(
+      new THREE.CylinderGeometry(0.035, 0.035, 0.8, 5).rotateX(Math.PI / 2),
+      0x7a4a22,
+    );
+    const tip = paint(
+      new THREE.ConeGeometry(0.08, 0.22, 5).rotateX(Math.PI / 2).translate(0, 0, 0.5),
+      0xd8dde6,
+    );
+    const fletch = paint(new THREE.BoxGeometry(0.16, 0.02, 0.18).translate(0, 0, -0.34), 0xf2efe6);
+    this.bolts = new THREE.InstancedMesh(
+      mergeGeometries([shaft.toNonIndexed(), tip.toNonIndexed(), fletch.toNonIndexed()])!,
+      new THREE.MeshLambertMaterial({ vertexColors: true }),
+      64,
+    );
+    this.orbs = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(0.28, 1),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe9a0,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+      32,
+    );
+    for (const m of [this.bolts, this.orbs]) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.count = 0;
+      scene.add(m);
+    }
+    this.flash.position.set(0, -50, 0);
+    scene.add(this.flash);
+
+    if (canvas && typeof document !== "undefined") {
+      this.layer = document.createElement("div");
+      this.layer.className = "floaters";
+      canvas.after(this.layer);
+    }
+  }
+
+  // ---------- Снаряды ----------
+
+  projectile(
+    kind: ProjectileKind,
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    now: number,
+    onHit?: () => void,
+  ) {
+    const distance = from.distanceTo(to);
+    const speed = kind === "orb" ? 16 : kind === "arrow" ? 24 : 22;
+    this.flights.push({
+      kind,
+      from: from.clone(),
+      to: to.clone(),
+      start: now,
+      duration: Math.max(90, (distance / speed) * 1000),
+      arc: kind === "orb" ? 0.4 : Math.min(1.4, distance * 0.12),
+      onHit,
+    });
+  }
+
+  private flightPoint(f: Flight, t: number, out: THREE.Vector3) {
+    return out.lerpVectors(f.from, f.to, t).setY(out.y + f.arc * 4 * t * (1 - t));
+  }
+
+  private updateFlights(now: number) {
+    let bolts = 0,
+      orbs = 0;
+    for (let i = this.flights.length - 1; i >= 0; i--) {
+      const f = this.flights[i]!;
+      const t = (now - f.start) / f.duration;
+      if (t >= 1) {
+        this.flights.splice(i, 1);
+        f.onHit?.();
+        continue;
+      }
+      const p = this.flightPoint(f, t, this.tmp);
+      const ahead = this.flightPoint(f, Math.min(1, t + 0.05), this.tmp2);
+      const d = this.dummy;
+      d.position.copy(p);
+      d.lookAt(ahead);
+      if (f.kind === "orb") {
+        d.scale.setScalar(1 + 0.25 * Math.sin(now / 40));
+        d.updateMatrix();
+        if (orbs < this.orbs.instanceMatrix.count) this.orbs.setMatrixAt(orbs++, d.matrix);
+        this.glow.spawn(
+          p,
+          new THREE.Vector3(rand(-0.3, 0.3), rand(0, 0.4), rand(-0.3, 0.3)),
+          0xffc860,
+          0.3,
+          0.22,
+        );
+      } else {
+        d.scale.setScalar(f.kind === "arrow" ? 1.25 : 1);
+        d.updateMatrix();
+        if (bolts < this.bolts.instanceMatrix.count) this.bolts.setMatrixAt(bolts++, d.matrix);
+      }
+    }
+    this.bolts.count = bolts;
+    this.orbs.count = orbs;
+    this.bolts.instanceMatrix.needsUpdate = true;
+    this.orbs.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---------- Готовые эффекты ----------
+
+  /** Искры удара. */
+  sparks(pos: THREE.Vector3, color: THREE.ColorRepresentation = 0xfff0b0, count = 8, power = 4) {
+    for (let i = 0; i < count; i++) {
+      const v = new THREE.Vector3(rand(-1, 1), rand(0.2, 1.2), rand(-1, 1))
+        .normalize()
+        .multiplyScalar(rand(0.5, 1) * power);
+      this.glow.spawn(pos, v, color, rand(0.15, 0.3), rand(0.1, 0.2), { gravity: 6, drag: 3 });
+    }
+  }
+
+  /** Облачко пыли у земли (появление бойца, шаг голема). */
+  dust(pos: THREE.Vector3, count = 10, radius = 0.8, color: THREE.ColorRepresentation = 0xd9c7a0) {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + rand(-0.3, 0.3);
+      const p = new THREE.Vector3(
+        pos.x + Math.cos(a) * radius * 0.3,
+        0.2,
+        pos.z + Math.sin(a) * radius * 0.3,
+      );
+      const v = new THREE.Vector3(Math.cos(a), rand(0.2, 0.6), Math.sin(a)).multiplyScalar(
+        radius * rand(1.6, 2.6),
+      );
+      this.smokePool.spawn(p, v, color, rand(0.45, 0.7), rand(0.35, 0.55), {
+        drag: 3.5,
+        grow: 0.8,
+      });
+    }
+  }
+
+  /** Клуб дыма (смерть бойца). */
+  puff(pos: THREE.Vector3, count = 9, color: THREE.ColorRepresentation = 0xc9ced8) {
+    for (let i = 0; i < count; i++) {
+      const p = pos.clone().add(new THREE.Vector3(rand(-0.4, 0.4), rand(0, 0.8), rand(-0.4, 0.4)));
+      const v = new THREE.Vector3(rand(-0.6, 0.6), rand(0.8, 1.6), rand(-0.6, 0.6));
+      this.smokePool.spawn(p, v, color, rand(0.6, 0.9), rand(0.4, 0.65), { drag: 2, grow: 1.2 });
+    }
+  }
+
+  /** Ударная волна по земле. */
+  shockwave(
+    pos: THREE.Vector3,
+    radius: number,
+    now: number,
+    color: THREE.ColorRepresentation = 0xfff1c8,
+  ) {
+    this.rings.show(pos, color, 0.9, 420, radius * 0.2, radius, now);
+  }
+
+  /** Взрыв: вспышка, огонь, дым, кольцо, свет и тряска. */
+  explosion(pos: THREE.Vector3, radius: number, now: number, shake = 0.35) {
+    const center = pos.clone().setY(0.5);
+    for (let i = 0; i < 34; i++) {
+      const v = new THREE.Vector3(rand(-1, 1), rand(0.3, 1.4), rand(-1, 1))
+        .normalize()
+        .multiplyScalar(rand(0.4, 1) * radius * 3.2);
+      const color = i % 3 === 0 ? 0xfff3b0 : i % 3 === 1 ? 0xffa030 : 0xff5a1a;
+      this.glow.spawn(
+        center,
+        v,
+        color,
+        rand(0.3, 0.6),
+        rand(0.3, 0.6) * Math.max(1, radius * 0.5),
+        { drag: 3, gravity: 1.5 },
+      );
+    }
+    for (let i = 0; i < 16; i++) {
+      const v = new THREE.Vector3(rand(-1, 1), rand(0.4, 1), rand(-1, 1))
+        .normalize()
+        .multiplyScalar(rand(0.5, 1) * radius * 1.6);
+      this.smokePool.spawn(center, v, i % 2 ? 0x4b4440 : 0x6d6560, rand(0.8, 1.3), rand(0.5, 0.8), {
+        drag: 2.2,
+        grow: 1.4,
+      });
+    }
+    this.rings.show(pos, 0xffb050, 1, 380, radius * 0.3, radius * 1.15, now);
+    this.flash.position.set(pos.x, 1.6, pos.z);
+    this.flashStart = now;
+    this.flashPower = 26 * Math.min(2, radius / 2);
+    this.shake(shake);
+  }
+
+  /** Обломки башни. */
+  debris(
+    pos: THREE.Vector3,
+    count: number,
+    spread: number,
+    color: THREE.ColorRepresentation = 0x8a8f99,
+  ) {
+    for (let i = 0; i < count; i++) {
+      const p = pos
+        .clone()
+        .add(
+          new THREE.Vector3(
+            rand(-spread, spread) * 0.5,
+            rand(0.5, 2.5),
+            rand(-spread, spread) * 0.5,
+          ),
+        );
+      const v = new THREE.Vector3(rand(-1, 1), rand(0.6, 1.6), rand(-1, 1)).multiplyScalar(
+        rand(2, 5),
+      );
+      this.debrisPool.spawn(p, v, i % 4 === 0 ? 0xb5523c : color, rand(1.6, 2.4), rand(0.25, 0.5), {
+        gravity: 14,
+        drag: 0.5,
+      });
+    }
+  }
+
+  /** Тёмное пятно ожога, медленно исчезает. */
+  scorch(pos: THREE.Vector3, radius: number, now: number) {
+    this.scorches.show(pos, 0x1d140e, 0.55, 3200, radius * 0.85, radius, now);
+  }
+
+  /** Тряска камеры. Сила складывается и затухает; при «уменьшить движение» выключена. */
+  shake(amount: number) {
+    if (!this.calm) this.trauma = Math.min(1, this.trauma + amount);
+  }
+
+  // ---------- Огненный шар ----------
+
+  private meteorMesh() {
+    const cached = this.meteorPool.pop();
+    if (cached) return cached;
+    const group = new THREE.Group();
+    const glowMat = (color: number, opacity: number) =>
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+    group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.42, 1), glowMat(0xfff2b0, 1)));
+    group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.7, 1), glowMat(0xff7a20, 0.65)));
+    group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), glowMat(0xff3a10, 0.25)));
+    this.scene.add(group);
+    return group;
+  }
+
+  /** Огненный шар падает с неба и долетает до точки ровно к моменту взрыва. */
+  fireball(target: THREE.Vector3, now: number, durationMs: number) {
+    const group = this.meteorMesh();
+    group.visible = true;
+    const to = target.clone().setY(0.4);
+    const from = to.clone().add(new THREE.Vector3(-3.5, 15, 6));
+    group.position.copy(from);
+    this.meteors.push({ group, from, to, start: now, duration: Math.max(200, durationMs) });
+  }
+
+  private updateMeteors(now: number) {
+    for (let i = this.meteors.length - 1; i >= 0; i--) {
+      const m = this.meteors[i]!;
+      const t = Math.min(1, (now - m.start) / m.duration);
+      // Разгон к земле: сначала медленно, потом быстро.
+      const e = t * t;
+      m.group.position.lerpVectors(m.from, m.to, e);
+      m.group.rotation.x += 0.2;
+      m.group.rotation.y += 0.13;
+      const p = m.group.position;
+      for (let k = 0; k < 3; k++) {
+        const v = new THREE.Vector3(rand(-0.5, 0.5), rand(-0.2, 0.6), rand(-0.5, 0.5));
+        this.glow.spawn(p, v, k ? 0xff8a30 : 0xffd070, rand(0.25, 0.45), rand(0.3, 0.55), {
+          drag: 2,
+        });
+      }
+      if (Math.random() < 0.5)
+        this.smokePool.spawn(
+          p,
+          new THREE.Vector3(rand(-0.3, 0.3), 0.6, rand(-0.3, 0.3)),
+          0x5a5250,
+          0.9,
+          0.45,
+          { grow: 1, drag: 1 },
+        );
+      if (t >= 1) {
+        m.group.visible = false;
+        this.meteorPool.push(m.group);
+        this.meteors.splice(i, 1);
+      }
+    }
+  }
+
+  // ---------- Цифры урона ----------
+
+  damage(pos: THREE.Vector3, amount: number, now: number, big = false) {
+    if (!this.layer || amount <= 0) return;
+    let f = this.floaters.find((x) => now - x.start > FLOATER_MS);
+    if (!f) {
+      if (this.floaters.length >= 40)
+        f = this.floaters.reduce((a, b) => (a.start < b.start ? a : b));
+      else {
+        const el = document.createElement("span");
+        this.layer.append(el);
+        f = { el, pos: new THREE.Vector3(), start: 0 };
+        this.floaters.push(f);
+      }
+    }
+    f.start = now;
+    f.pos.copy(pos).add(new THREE.Vector3(rand(-0.25, 0.25), 0, 0));
+    f.el.textContent = String(amount);
+    f.el.className = big ? "big" : "";
+    f.el.style.display = "";
+  }
+
+  private updateFloaters(now: number) {
+    if (!this.canvas || !this.floaters.length) return;
+    const rect = this.canvas.getBoundingClientRect();
+    for (const f of this.floaters) {
+      const t = (now - f.start) / FLOATER_MS;
+      if (t >= 1) {
+        if (f.el.style.display !== "none") f.el.style.display = "none";
+        continue;
+      }
+      const p = this.tmp
+        .copy(f.pos)
+        .setY(f.pos.y + t * 0.9)
+        .project(this.camera);
+      const x = rect.left + ((p.x + 1) * rect.width) / 2;
+      const y = rect.top + ((1 - p.y) * rect.height) / 2;
+      const pop = t < 0.15 ? 0.7 + (t / 0.15) * 0.5 : 1.2 - Math.min(0.2, (t - 0.15) * 0.6);
+      f.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${pop.toFixed(3)})`;
+      f.el.style.opacity = String(t > 0.6 ? 1 - (t - 0.6) / 0.4 : 1);
+    }
+  }
+
+  // ---------- Кадр ----------
+
+  update(dt: number, now: number) {
+    this.updateFlights(now);
+    this.updateMeteors(now);
+    this.glow.update(dt);
+    this.smokePool.update(dt);
+    this.debrisPool.update(dt);
+    this.rings.update(now);
+    this.scorches.update(now);
+    const ft = (now - this.flashStart) / 320;
+    this.flash.intensity = ft < 1 ? this.flashPower * (1 - ft) ** 2 : 0;
+    this.trauma = Math.max(0, this.trauma - dt * 1.6);
+    const s = this.trauma * this.trauma * 0.55;
+    this.shakeOffset.set(rand(-s, s), rand(-s, s) * 0.5, rand(-s, s));
+    this.updateFloaters(now);
+  }
+
+  /** Сколько эффектов сейчас в полёте (для тестов). */
+  get activeFlights() {
+    return this.flights.length + this.meteors.length;
+  }
+}

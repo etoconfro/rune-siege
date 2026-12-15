@@ -2,6 +2,17 @@ import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { GriffinActor } from "./griffin";
+import type { Side } from "../shared/grid";
+
+/** Анимированный боец: модель из файла (Actor) или собранная кодом (GriffinActor). */
+export interface Animated {
+  readonly body: THREE.Object3D;
+  update(delta: number, moving: boolean, readyAt: number, speed?: number): void;
+  die(): void;
+  updateDeath(delta: number): void;
+  dispose(): void;
+}
 
 interface UnitModel {
   file: string;
@@ -252,7 +263,8 @@ export class Models {
     ]);
   }
 
-  actor(id: string) {
+  actor(id: string, side: Side = "player"): Animated | undefined {
+    if (id === "griffin") return new GriffinActor(side);
     const model = this.characters.get(id);
     return model && new Actor(model);
   }
@@ -276,7 +288,7 @@ export class Models {
   }
 }
 
-export class Actor {
+export class Actor implements Animated {
   readonly body: THREE.Object3D;
   private readonly mixer: THREE.AnimationMixer;
   private current?: THREE.AnimationAction;

@@ -135,12 +135,16 @@ meter::-webkit-meter-optimum-value {
 .held {
   opacity: 0.48;
 }
+.over-arena .ghost {
+  opacity: 0;
+}
 .ghost {
   position: fixed;
   width: 90px;
   transform: translate(-50%, -112%);
   pointer-events: none;
   opacity: 0.85;
+  transition: opacity 0.12s;
   border-color: #ffe6ad;
 }
 aside {
@@ -309,4 +313,66 @@ h2 {
 }
 .card[data-id="fire-rune"] {
   background: linear-gradient(#b94722, #562023);
+}
+.floaters {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.floaters span {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font: 800 clamp(11px, 1.6dvh, 15px)/1 system-ui;
+  font-variant-numeric: tabular-nums;
+  color: #fff6dc;
+  -webkit-text-stroke: 3px #3a1410;
+  paint-order: stroke fill;
+  will-change: transform, opacity;
+}
+.floaters span.big {
+  color: #ffd25a;
+  font-size: clamp(12px, 1.8dvh, 17px);
+}
+.toggles {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.toggle {
+  min-width: 34px;
+  min-height: 30px;
+  padding: 2px 6px;
+  border: 1px solid #3a4560;
+  border-radius: 8px;
+  background: #1c2433;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.toggle svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: #ffe2a5;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+}
+.toggle .slash {
+  display: none;
+  stroke: #ff7b6b;
+}
+.toggle.off {
+  opacity: 0.6;
+}
+.toggle.off .slash {
+  display: inline;
+}
+.toggle.off .wave {
+  display: none;
 }
