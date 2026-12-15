@@ -14,10 +14,27 @@ const paths: Record<string, string> = {
     "M9 15C-3 12 5 1 12 10h8C27 1 35 12 23 15l-7 12Z M13 16h.1m5.9 0h.1M11 21l-8-2m8 5-7 2m17-5 8-2m-8 5 7 2",
 };
 
+// Обложки карт (public/cards/<id>.webp). Карты без обложки показывают эмблему.
+const art = new Set([
+  "rune-guard",
+  "crossbowman",
+  "rat-pack",
+  "griffin",
+  "rune-obelisk",
+  "fire-rune",
+]);
+
 function paint(el: HTMLElement, card: Card) {
   if (el.dataset.id === card.id) return;
   el.dataset.id = card.id;
-  el.innerHTML = `<b></b><svg aria-hidden="true" viewBox="0 0 32 32"><path d="${paths[card.id]}"/></svg><span></span>`;
+  const picture = art.has(card.id);
+  el.classList.toggle("art", picture);
+  el.style.backgroundImage = picture
+    ? `linear-gradient(transparent 50%, rgb(8 10 20 / 0.85)), url("${import.meta.env.BASE_URL}cards/${card.id}.webp")`
+    : "";
+  el.innerHTML = picture
+    ? `<b></b><i></i><span></span>`
+    : `<b></b><svg aria-hidden="true" viewBox="0 0 32 32"><path d="${paths[card.id]}"/></svg><span></span>`;
   el.querySelector("b")!.textContent = String(card.cost);
   el.querySelector("span")!.textContent = card.name;
 }
