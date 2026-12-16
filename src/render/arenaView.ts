@@ -1441,11 +1441,11 @@ export class ArenaView {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     Object.assign(this.size, { w, h, dpr: window.devicePixelRatio });
-    // Рисуем в полном разрешении экрана (до 3×, но не больше ~5 млн пикселей), чтобы на
-    // телефоне не было видно пикселей. quality снижается сам, если кадры не успевают
+    // Рисуем в полном разрешении экрана (до 3×, но не больше ~9 млн пикселей — это 4K),
+    // чтобы ни на телефоне, ни на большом мониторе не было видно пикселей. quality снижается сам, если кадры не успевают
     // (см. adapt), но не ниже 2× на чётких экранах: ниже этого пиксели уже заметны.
     const dpr = window.devicePixelRatio;
-    const full = Math.min(dpr, 3, Math.sqrt(5_000_000 / Math.max(1, w * h)));
+    const full = Math.min(dpr, 3, Math.sqrt(9_000_000 / Math.max(1, w * h)));
     this.renderer.setPixelRatio(Math.max(1, Math.min(dpr, 2, full), full * this.quality));
     this.renderer.setSize(w, h, false);
 

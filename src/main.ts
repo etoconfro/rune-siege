@@ -63,6 +63,9 @@ try {
   }
   // Браузер разрешает звук только после действия игрока.
   window.addEventListener("pointerdown", () => audio.unlock(), { capture: true });
+  // Старые айфоны разрешают звук только по окончании касания или по клику.
+  window.addEventListener("touchend", () => audio.unlock(), { capture: true });
+  window.addEventListener("click", () => audio.unlock(), { capture: true });
   window.addEventListener("keydown", () => audio.unlock(), { capture: true });
   document.addEventListener("visibilitychange", () => audio.setHidden(document.hidden));
   let crowns = { player: 0, enemy: 0 };
