@@ -15,6 +15,8 @@ const WATER_LEVEL := -0.2
 const BRIDGES := [Vector2(-6, -4), Vector2(4, 6)]
 
 var _camera: Camera3D
+var _shake_left := 0.0
+var _shake_offset := Vector3.ZERO
 ## Сколько пикселей экрана сверху и снизу занимает интерфейс: поле вписываем между ними.
 var inset_top := 0.0
 var inset_bottom := 0.0
@@ -82,7 +84,7 @@ func screen_to_sim(screen: Vector2, clamp := false) -> SimPos:
 	if absf(dir.y) < 1e-6:
 		return null
 	var t := -origin.y / dir.y
-	var hit := origin + dir * t
+	var hit := origin + dir * t - _shake_offset
 	var hx := ArenaGrid.WIDTH / 2.0 - 0.01
 	var hz := ArenaGrid.HEIGHT / 2.0 - 0.01
 	if clamp:
@@ -364,7 +366,16 @@ static func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
+func shake() -> void:
+	_shake_left = 0.18
+
+
 func _process(delta: float) -> void:
+	if _shake_left > 0:
+		_shake_left = maxf(0, _shake_left - delta)
+		var offset := Vector3(sin(123 * _shake_left), 0, cos(94 * _shake_left)) * _shake_left * 0.62
+		_camera.position += offset - _shake_offset
+		_shake_offset = offset
 	var now := _now()
 	for t in _towers:
 		if t["fallen"]:

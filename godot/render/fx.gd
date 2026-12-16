@@ -211,19 +211,49 @@ static func flash(parent: Node, pos: Vector3, color: Color, size: float, time: f
 
 ## Взрыв огненной руны: вспышка, огонь, дым, искры, ударная волна, свет и подпалина.
 static func explosion(parent: Node, pos: Vector3, radius: float) -> void:
+	var rocks := CPUParticles3D.new()
+	rocks.one_shot = true
+	rocks.amount = 17
+	rocks.lifetime = 0.85
+	rocks.explosiveness = 1.0
+	var chip := SphereMesh.new()
+	chip.radius = 0.13
+	chip.height = 0.17
+	chip.radial_segments = 5
+	chip.rings = 1
+	rocks.mesh = chip
+	rocks.material_override = Toon.color(Color("#8e5035"))
+	rocks.position = pos + Vector3.UP * 0.12
+	rocks.direction = Vector3.UP
+	rocks.spread = 65
+	rocks.initial_velocity_min = 6
+	rocks.initial_velocity_max = 10
+	rocks.angular_velocity_min = -650
+	rocks.angular_velocity_max = 650
+	rocks.gravity = Vector3.DOWN * 25
+	rocks.scale_amount_min = 0.5
+	rocks.scale_amount_max = 1.35
+	parent.add_child(rocks)
+	rocks.finished.connect(rocks.queue_free)
 	flash(parent, pos + Vector3(0, 0.6, 0), Color("#ffd27a"), radius * 2.6, 0.35)
-	var fire := sprites(parent, pos + Vector3(0, 0.4, 0), "fire", true, [Color("#fff4b0"), Color("#ff8a1e"), Color(0.63, 0.19, 0.1, 0)], 26, 1.1, 0.6)
-	fire.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	fire.emission_sphere_radius = radius * 0.45
-	fire.spread = 60
-	fire.initial_velocity_min = 2.0
-	fire.initial_velocity_max = 5.0
-	fire.damping_min = 3.0
-	fire.damping_max = 5.0
-	fire.scale_amount_curve = _curve([Vector2(0, 0.6), Vector2(0.3, 1.3), Vector2(1, 0.4)])
+	var fire := MeshInstance3D.new()
+	var disk := QuadMesh.new()
+	disk.size = Vector2.ONE * radius * 2
+	fire.mesh = disk
+	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var flare := ShaderMaterial.new()
+	flare.shader = preload("res://render/blast.gdshader")
+	flare.render_priority = 1
+	fire.material_override = flare
+	fire.position = pos + Vector3.UP * 0.65
+	parent.add_child(fire)
+	fire.global_basis = parent.get_viewport().get_camera_3d().global_basis
+	var burn := fire.create_tween()
+	burn.tween_method(func(v): fire.set_instance_shader_parameter("age", v), 0.0, 1.0, 0.52)
+	burn.tween_callback(fire.queue_free)
 	smoke(parent, pos + Vector3(0, 0.6, 0), Color(0.3, 0.27, 0.27), 14, 1.4, 1.5, radius * 0.4)
 	sparks(parent, pos + Vector3(0, 0.4, 0), Color("#ffb347"), 18, 7.0)
-	ring(parent, pos, Color("#ffd9a0"), radius * 0.2, radius * 1.25, 0.4, 0.8)
+	ring(parent, pos, Color("#ffd9a0"), radius * 0.2, radius * 1.25, 0.46, 1.0)
 	var light := OmniLight3D.new()
 	light.light_color = Color("#ffb050")
 	light.light_energy = 6.0
@@ -387,7 +417,7 @@ static func orb(color: Color, r: float) -> Node3D:
 
 
 ## Прицел руны: круг на земле и огненный шар, падающий за время задержки.
-static func rune_target(radius: float, color: Color) -> Node3D:
+static func rune_target(radius: float, _color: Color) -> Node3D:
 	var n := Node3D.new()
 	var ring := MeshInstance3D.new()
 	var q := QuadMesh.new()
@@ -395,17 +425,35 @@ static func rune_target(radius: float, color: Color) -> Node3D:
 	q.orientation = PlaneMesh.FACE_Y
 	ring.mesh = q
 	var rm := ShaderMaterial.new()
-	rm.shader = preload("res://render/ring.gdshader")
+	rm.shader = preload("res://render/target.gdshader")
+	ring.name = "Target"
 	ring.material_override = rm
-	ring.set_instance_shader_parameter("tint", Color("#ff7a2a"))
-	ring.position.y = 0.04
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position.y = 0.08
 	n.add_child(ring)
-	var ball := orb(Color("#ff8a1e"), 0.45)
+	var ball := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(5.5, 3)
+	mesh.center_offset.x = -1.5
+	ball.mesh = mesh
+	var flame := ShaderMaterial.new()
+	flame.shader = preload("res://render/fireball.gdshader")
+	flame.render_priority = 3
+	ball.material_override = flame
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ball.name = "Ball"
 	n.add_child(ball)
 	return n
 
 
 static func update_rune(node: Node3D, t: float) -> void:
-	var ball: Node3D = node.get_node("Ball")
-	ball.position = Vector3(-2.5 * (1 - t), 9.0 * (1 - t) + 0.3, 2.5 * (1 - t))
+	var ball: MeshInstance3D = node.get_node("Ball")
+	var u := 1.0 - t
+	ball.position = Vector3(-5 * u, 0.34 + (7 + 11*t) * u, -1.2 * u)
+	# В плоскости камеры хвост направлен против скорости снаряда.
+	var camera := node.get_viewport().get_camera_3d()
+	var view := camera.global_basis
+	var v := view.inverse() * Vector3(5, 4 - 22*t, 1.2)
+	ball.global_basis = view * Basis(Vector3.BACK, atan2(v.y, v.x))
+	ball.set_instance_shader_parameter("progress", t)
+	node.get_node("Target").set_instance_shader_parameter("approach", t)

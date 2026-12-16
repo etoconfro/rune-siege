@@ -12,6 +12,13 @@ var out: String
 
 
 func _init() -> void:
+	# godot:sync пересоздаёт assets вместе с удалением файлов .import.
+	if not FileAccess.file_exists("res://assets/models/units/knight.glb.import"):
+		var args := ["--headless", "--path", ProjectSettings.globalize_path("res://"), "--import"]
+		if OS.execute(OS.get_executable_path(), args) != 0:
+			push_error("Не удалось подготовить модели для витрины")
+			quit(1)
+			return
 	out = OS.get_environment("SHOTS")
 	if out == "":
 		out = ProjectSettings.globalize_path("res://build/showcase")
@@ -27,6 +34,7 @@ func _init() -> void:
 	for pose in ["idle", "walk", "attack"]:
 		shots.append(await _units(pose))
 	shots.append(await _towers())
+	await _fire()
 	arena.queue_free()
 	await process_frame
 	shots.append(await _battle())
@@ -110,6 +118,7 @@ func _battle() -> String:
 		await process_frame
 	var path := await _save("battle.png")
 	main.queue_free()
+	await process_frame
 	return path
 
 
@@ -130,3 +139,20 @@ func _sheet(paths: Array[String]) -> void:
 		sheet.blit_rect(wide[i], Rect2i(0, 0, 800, 450), Vector2i((i % 2) * 800, (i / 2) * 450))
 	sheet.blit_rect(tall, Rect2i(0, 0, 506, 900), Vector2i(1600, 0))
 	sheet.save_png(out.path_join("showcase.png"))
+
+
+func _fire() -> void:
+	var pos := Vector3(1, 0, 5)
+	_camera(Vector3(0, 2.7, 5), 9.1)
+	var radius: float = Cards.by_id("fire-rune")["spell"]["radius"]
+	var rune := Fx.rune_target(radius, Color("#4f8cff"))
+	arena.add_child(rune)
+	rune.position = pos
+	for frame in 45:
+		Fx.update_rune(rune, frame / 60.0)
+		await process_frame
+	await _save("fire.png")
+	rune.queue_free()
+	Fx.explosion(arena, pos, radius)
+	await create_timer(0.17).timeout
+	await _save("blast.png")

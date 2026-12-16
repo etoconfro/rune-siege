@@ -144,6 +144,7 @@ func _on_events(spells_before: Dictionary) -> void:
 		if not still.has(id):
 			var s: Dictionary = spells_before[id]
 			Fx.explosion(self, ArenaGrid.sim_to_world(s["pos"]), float(s["effect"]["radius"]))
+			arena.shake()
 			sound.emit("explosion")
 
 
@@ -281,12 +282,12 @@ func _sync_spells(alpha: float, now: int) -> void:
 		if node == null:
 			node = Fx.rune_target(float(s["effect"]["radius"]), SIDE_SHOT[s["side"]])
 			node.position = ArenaGrid.sim_to_world(s["pos"])
-			node.set_meta("start", now)
+			node.set_meta("start", s["detonate_at"] - SimCore.seconds_to_ticks(s["effect"]["delaySeconds"]))
 			add_child(node)
 			_spells[s["id"]] = node
 			sound.emit("whistle")
 		var total := float(s["detonate_at"] - int(node.get_meta("start")))
-		var t := clampf((now + alpha - int(node.get_meta("start"))) / maxf(1.0, total), 0.0, 1.0)
+		var t := clampf((now - 1 + alpha - int(node.get_meta("start"))) / maxf(1.0, total), 0.0, 1.0)
 		Fx.update_rune(node, t)
 	for id in _spells.keys():
 		if not live.has(id):
