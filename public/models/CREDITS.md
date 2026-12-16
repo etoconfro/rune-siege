@@ -34,3 +34,8 @@
 - `griffin.glb` — Грифон. Своя модель проекта, сделана в Blender (Claude, 2026-12-16).
   Исходник: `tools/blender/griffin.blend`, коллекция `GameExport`. Три сетки с цветами в
   вершинах: `griffin_body`, `griffin_wing_inner`, `griffin_wing_outer`. Анимация — кодом.
+
+## Бойцы Godot
+
+- `godot/render/sculpt.gd` и `rat_model.gd` — оригинальные объёмные модели и движения крыс, крылья и попона грифона, новая геометрия голема. RUNE SIEGE, CC0.
+- У голема сохранены скелет и четыре анимации из `units/stone-golem.glb` (Quaternius, CC0). Тело грифона взято из собственной модели `units/griffin.glb` (RUNE SIEGE, CC0). Браузерная версия использует прежние модели.

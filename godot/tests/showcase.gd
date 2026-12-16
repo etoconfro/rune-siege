@@ -71,6 +71,7 @@ func _save(name: String) -> String:
 
 ## Ряд бойцов игрока (спереди) и противника (сзади) на своей половине поля.
 func _units(pose: String) -> String:
+	seed(824)
 	var actors: Array = []
 	var fighters: Array = []
 	# Середина своей половины поля, где нет башен: противник дальше, игрок ближе к камере.
@@ -86,15 +87,15 @@ func _units(pose: String) -> String:
 				f.card = Cards.by_id(id)
 				f.max_hp = 100
 				f.hp = 100
-				f.speed = 1.0
+				f.speed = f.card["unit"]["speed"]
 				f.member = k
-				f.pos = SimPos.new(-7.2 + i * 3.6 + (k - 1) * 0.7, -(row[1] + (k % 2) * 0.5))
+				f.pos = SimPos.new(-7.2 + i * 3.6 + ((k - 1) * 0.84 if count > 1 else 0.0), -(row[1] + (k % 2) * 0.5))
 				var a := UnitActor.new()
 				root.add_child(a)
 				a.setup(f)
 				actors.append(a)
 				fighters.append(f)
-	_camera(Vector3(0, 0.9, 4.3), 9.0)
+	_camera(Vector3(0, 0.9, 4.3), 10.5)
 	var frames := 75
 	for n in frames:
 		for i in actors.size():

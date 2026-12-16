@@ -177,7 +177,8 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 		var face: Vector3 = world + Vector3(u.pos.x - from.x, 0, -(u.pos.y - from.y)) * 10.0
 		if not moving and _faces.has(u.id):
 			face = ArenaGrid.sim_to_world(_faces[u.id])
-		actor.sync(u, world, moving, face, delta, now - 1, alpha)
+		var speed := sqrt(SimPos.dist2(from, u.pos)) * SimCore.TICK_RATE
+		actor.sync(u, world, moving, face, delta, now - 1, alpha, speed)
 	for id in _actors.keys():
 		if not alive.has(id):
 			var a: UnitActor = _actors[id]
