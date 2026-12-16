@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { GriffinActor } from "./griffin";
+import { GriffinActor, setGriffinParts } from "./griffin";
 import type { Side } from "../shared/grid";
 
 /** Анимированный боец: модель из файла (Actor) или собранная кодом (GriffinActor). */
@@ -232,6 +232,20 @@ function character(gltf: GLTF, spec: UnitModel): Character {
   return { root, clips, walkSpeed: spec.walkSpeed };
 }
 
+/** Сетки грифона из Blender по именам: тело, плечо и кончик крыла. */
+export function griffinParts(gltf: GLTF) {
+  const geometry = (name: string) => {
+    const mesh = gltf.scene.getObjectByName(name);
+    if (!(mesh instanceof THREE.Mesh)) throw new Error("В griffin.glb нет " + name);
+    return mesh.geometry as THREE.BufferGeometry;
+  };
+  return {
+    body: geometry("griffin_body"),
+    inner: geometry("griffin_wing_inner"),
+    outer: geometry("griffin_wing_outer"),
+  };
+}
+
 export class Models {
   private readonly characters = new Map<string, Character>();
   private readonly objects = new Map<string, THREE.Group>();
@@ -246,6 +260,7 @@ export class Models {
       }
     };
     await Promise.all([
+      load("units/griffin.glb", (g) => setGriffinParts(griffinParts(g))),
       ...Object.entries(units).map(([id, spec]) =>
         load("units/" + spec.file + ".glb", (g) => this.characters.set(id, character(g, spec))),
       ),

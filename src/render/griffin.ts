@@ -3,10 +3,11 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Side } from "../shared/grid";
 
 /**
- * Грифон: своя низкополигональная модель, собранная из простых фигур, и анимация кодом.
- * Готовой анимированной модели CC0 нет (см. docs/DECISIONS.md). Тело — одна сетка с
- * цветами в вершинах, каждое крыло — две части (плечо и маховые перья), всего 5 вызовов
- * отрисовки на грифона. Геометрия общая для всех грифонов одной стороны.
+ * Грифон: модель из Blender (`public/models/units/griffin.glb`, цвета в вершинах) и анимация
+ * кодом. В файле три сетки: тело, плечо крыла и кончик крыла (от запястья). Пока файл не
+ * загружен (или в тестах), рисуется прежний грифон из простых фигур. Тело — одна сетка
+ * с седлом цвета команды, каждое крыло — две части, всего 5 вызовов отрисовки на грифона.
+ * Геометрия общая для всех грифонов одной стороны.
  */
 
 const TEAM = { player: 0x2f63e8, enemy: 0xe2402c };
@@ -181,6 +182,62 @@ function outerWing() {
   return mergeGeometries(feathers)!;
 }
 
+/** Сетки из griffin.glb: тело, плечо и кончик правого крыла (левое — зеркально). */
+export interface GriffinParts {
+  body: THREE.BufferGeometry;
+  inner: THREE.BufferGeometry;
+  outer: THREE.BufferGeometry;
+}
+let parts: GriffinParts | undefined;
+
+/** Цвет в вершинах — RGB, как у деталей из кода (glTF может дать RGBA). */
+function rgb(geometry: THREE.BufferGeometry) {
+  const g = geometry.index ? geometry.toNonIndexed() : geometry.clone();
+  const color = g.getAttribute("color");
+  if (color && color.itemSize === 4) {
+    const out = new Float32Array(color.count * 3);
+    for (let i = 0; i < color.count; i++)
+      out.set([color.getX(i), color.getY(i), color.getZ(i)], i * 3);
+    g.setAttribute("color", new THREE.BufferAttribute(out, 3));
+  }
+  for (const name of Object.keys(g.attributes))
+    if (!["position", "normal", "color"].includes(name)) g.deleteAttribute(name);
+  return g;
+}
+
+/** Подключить модель из Blender. Вызывается после загрузки griffin.glb. */
+export function setGriffinParts(loaded: GriffinParts) {
+  parts = { body: rgb(loaded.body), inner: rgb(loaded.inner), outer: rgb(loaded.outer) };
+  cache.clear();
+}
+
+/** Седло и попона цвета команды на спине модели из Blender. */
+function teamGear(side: Side) {
+  const team = TEAM[side];
+  return [
+    part(new THREE.CylinderGeometry(0.26, 0.28, 0.06, 18), team, {
+      pos: [0, 0.37, -0.2],
+      scale: [1, 1, 1.25],
+    }),
+    part(new THREE.TorusGeometry(0.27, 0.022, 6, 22), GOLD, {
+      pos: [0, 0.4, -0.2],
+      rot: [Math.PI / 2, 0, 0],
+      scale: [1, 1.25, 1],
+    }),
+    part(ball(0.05), GOLD, { pos: [0, 0.44, -0.2] }),
+    ...[-1, 1].flatMap((s) => [
+      part(new THREE.BoxGeometry(0.04, 0.24, 0.44), team, {
+        pos: [s * 0.3, 0.24, -0.2],
+        rot: [0, 0, s * 0.18],
+      }),
+      part(new THREE.BoxGeometry(0.05, 0.045, 0.46), GOLD, {
+        pos: [s * 0.32, 0.12, -0.2],
+        rot: [0, 0, s * 0.18],
+      }),
+    ]),
+  ];
+}
+
 const cache = new Map<string, THREE.BufferGeometry>();
 const cached = (key: string, make: () => THREE.BufferGeometry) => {
   let g = cache.get(key);
@@ -205,23 +262,27 @@ export class GriffinActor {
     private readonly altitude = 2.25,
   ) {
     material ??= new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    const model = parts;
     const torso = new THREE.Mesh(
-      cached("body" + side, () => bodyGeometry(side)),
+      cached("body" + side, () =>
+        model ? mergeGeometries([model.body, ...teamGear(side)])! : bodyGeometry(side),
+      ),
       material,
     );
     torso.castShadow = true;
     this.pose.add(torso);
     for (const sign of [-1, 1]) {
       const shoulder = new THREE.Group();
-      shoulder.position.set(sign * 0.28, 0.3, 0.12);
+      if (model) shoulder.position.set(sign * 0.2, 0.36, 0.32);
+      else shoulder.position.set(sign * 0.28, 0.3, 0.12);
       shoulder.scale.x = sign;
       const inner = new THREE.Mesh(
-        cached("inner" + side, () => innerWing(side)),
+        model ? model.inner : cached("inner" + side, () => innerWing(side)),
         material,
       );
       const tip = new THREE.Group();
       tip.position.x = 0.7;
-      const outer = new THREE.Mesh(cached("outer", outerWing), material);
+      const outer = new THREE.Mesh(model ? model.outer : cached("outer", outerWing), material);
       inner.castShadow = outer.castShadow = true;
       // Крылья — тонкие пластины: обводка «оболочкой» дала бы тёмный двойник.
       inner.userData.noOutline = outer.userData.noOutline = true;

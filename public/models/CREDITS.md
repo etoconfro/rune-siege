@@ -31,4 +31,6 @@
 - `statue_obelisk.glb` — Рунный обелиск. [Копия из набора с лицензией](https://github.com/jonathaneeckhout/pirate-zombies/tree/f68d6d2724a63773bf9fee93898238b0ed205659/assets/Nature%20Kit%20%282.1%29).
   В игре у основания цвет команды, на лицевой грани золотая метка.
 
-Для грифона пока нет подходящей анимированной модели CC0.
+- `griffin.glb` — Грифон. Своя модель проекта, сделана в Blender (Claude, 2026-12-16).
+  Исходник: `tools/blender/griffin.blend`, коллекция `GameExport`. Три сетки с цветами в
+  вершинах: `griffin_body`, `griffin_wing_inner`, `griffin_wing_outer`. Анимация — кодом.
