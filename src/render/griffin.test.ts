@@ -33,3 +33,28 @@ it("машет крыльями, а погибнув — падает на зе�
   expect(pose.position.y).toBeCloseTo(-(2.25 - 0.45));
   expect(pose.rotation.z).toBeGreaterThan(1);
 });
+
+it("грифон из Blender: сетки из griffin.glb, седло цвета команды, до 10 000 треугольников", async () => {
+  // Тесты идут в Node; типов Node в проекте нет, поэтому описываем нужную функцию сами.
+  const fs = "node:fs";
+  const { readFileSync } = (await import(/* @vite-ignore */ fs)) as {
+    readFileSync(path: URL): Uint8Array;
+  };
+  const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
+  const { griffinParts } = await import("./models");
+  const { setGriffinParts } = await import("./griffin");
+  const file = readFileSync(new URL("../../public/models/units/griffin.glb", import.meta.url));
+  const gltf = await new GLTFLoader().parseAsync(new Uint8Array(file).buffer, "");
+  setGriffinParts(griffinParts(gltf));
+  const a = new GriffinActor("player");
+  const enemy = new GriffinActor("enemy");
+  const list = meshes(a);
+  expect(list).toHaveLength(5);
+  const tris = list.reduce((n, m) => n + m.geometry.getAttribute("position").count / 3, 0);
+  expect(tris).toBeLessThan(10_000);
+  expect(list[0]!.geometry.getAttribute("color").itemSize).toBe(3);
+  expect(list[0]!.geometry).not.toBe(meshes(enemy)[0]!.geometry);
+  // Лапы на прежней высоте: при смерти грифон падает ровно на землю.
+  list[0]!.geometry.computeBoundingBox();
+  expect(list[0]!.geometry.boundingBox!.min.y).toBeCloseTo(-0.62, 1);
+});
