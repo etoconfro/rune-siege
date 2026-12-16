@@ -100,6 +100,8 @@ function towerBar(slot: TowerSlot) {
 }
 
 const SIDE_GLOW: Record<Side, number> = { player: 0x6fd2ff, enemy: 0xff6a5a };
+/** Заряды башен — насыщеннее свечения кристалла, чтобы читались на траве. */
+const SIDE_SHOT: Record<Side, number> = { player: 0x2f95ff, enemy: 0xff3d2e };
 
 /**
  * Кадр неподвижной ровной (ортографической) камеры: самый крупный масштаб, при котором
@@ -1028,7 +1030,7 @@ export class ArenaView {
         const to = new THREE.Vector3(world.x, world.y, world.z);
         // Обелиск бросает золотой шар, башни — заряд из кристалла цвета своей стороны.
         const kind = id === "rune-obelisk" ? "orb" : "rune";
-        const color = kind === "orb" ? 0xffd77a : SIDE_GLOW[side];
+        const color = kind === "orb" ? 0xffb52e : SIDE_SHOT[side];
         this.waitForContact(aim, now);
         this.fx.projectile(
           kind,
@@ -1106,7 +1108,7 @@ export class ArenaView {
             this.onEvent?.({ type: "impact", id, pos: to });
             this.strike(aim, from, knock, 60, performance.now());
           },
-          0x95ffe9,
+          0x2fe6c4,
         );
       });
       return;
