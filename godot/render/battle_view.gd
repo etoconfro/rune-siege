@@ -130,14 +130,18 @@ func _on_events(spells_before: Dictionary) -> void:
 				_faces[src.id] = tgt.pos
 				if src.kind == "tower":
 					arena.tower_shot(sim.towers.find(src))
-				if e["type"] == "melee" and tgt.kind == "tower":
-					arena.tower_hit(sim.towers.find(tgt))
+					HitFx.muzzle(self, _source_point(src), SIDE_SHOT[src.side], 1.2)
+				if e["type"] == "melee":
+					_melee(src, tgt)
 				if src.kind == "unit":
 					sound.emit("attack-" + src.card["id"])
 					if src.splash_radius > 0.0:
 						Fx.mage_cast(self, _source_point(src))
+					elif src.card["id"] == "crossbowman":
+						HitFx.muzzle(self, _source_point(src), Color("#fff0c8"), 0.6)
 				elif src.kind == "building":
 					sound.emit("attack-rune-obelisk")
+					HitFx.muzzle(self, _source_point(src), GOLD, 1.0)
 			"impact":
 				var shot: Dictionary = e["shot"]
 				if shot["target"].kind == "tower":
@@ -147,7 +151,7 @@ func _on_events(spells_before: Dictionary) -> void:
 					var at := _target_point(shot["target"])
 					Fx.mage_blast(self, Vector3(at.x, 0.05, at.z), shot["source"].splash_radius)
 				else:
-					Fx.burst(self, _target_point(shot["target"]), _shot_color(shot), 10, 0.25)
+					_impact(shot)
 				if shot["source"].splash_radius > 0.0:
 					sound.emit("impact-fire-mage")
 				elif shot["source"].kind != "tower":
@@ -167,6 +171,57 @@ func _on_events(spells_before: Dictionary) -> void:
 			Fx.explosion(self, ArenaGrid.sim_to_world(s["pos"]), float(s["effect"]["radius"]))
 			arena.shake()
 			sound.emit("explosion")
+
+
+## Удар в ближнем бою: урон уже нанесён в этом тике, а картинка удара ждёт,
+## пока оружие в анимации дойдёт до цели (HitFx.CONTACT).
+func _melee(src: Fighter, tgt: Fighter) -> void:
+	var id: String = src.card["id"]
+	var wait: float = HitFx.CONTACT.get(id, 0.2)
+	var victim: UnitActor = _actors.get(tgt.id)
+	if victim:
+		victim.hold_flash(wait)
+	var from := ArenaGrid.sim_to_world(src.pos)
+	var at := _target_point(tgt)
+	var tower := sim.towers.find(tgt) if tgt.kind == "tower" else -1
+	var color: Color = SOUL[src.side]
+	if id == "rune-guard":
+		var reach := clampf(Vector2(at.x - from.x, at.z - from.z).length() * 0.8, 1.0, 1.7)
+		_later(wait - 0.1, HitFx.slash.bind(self, from, at, color, reach))
+	_later(wait, func():
+		if id == "stone-golem":
+			var ahead := Vector3(at.x - from.x, 0, at.z - from.z)
+			var ground := from + ahead.limit_length(src.radius + 0.9)
+			HitFx.slam(self, ground, 1.4)
+			arena.shake(0.35)
+		elif id == "rat-pack":
+			HitFx.bite(self, at, Color("#ff5a2e"))
+		else:
+			HitFx.impact(self, at, color, 1.0)
+		if tower >= 0:
+			arena.tower_hit(tower)
+		sound.emit("impact"))
+
+
+## Попадание снаряда: у каждого стрелка своё.
+func _impact(shot: Dictionary) -> void:
+	var src: Fighter = shot["source"]
+	var at := _target_point(shot["target"])
+	if src.kind == "unit" and src.card["id"] == "griffin":
+		HitFx.gust_hit(self, at, WIND)
+	elif src.kind == "unit" and src.card["id"] == "crossbowman":
+		HitFx.impact(self, at, Color("#ffe2a8"), 0.75)
+	else:
+		HitFx.impact(self, at, _shot_color(shot), 1.15)
+
+
+func _later(seconds: float, call: Callable) -> void:
+	if seconds <= 0.0:
+		call.call()
+		return
+	get_tree().create_timer(seconds, false).timeout.connect(func():
+		if is_inside_tree():
+			call.call())
 
 
 func _process(delta: float) -> void:
@@ -296,14 +351,17 @@ func _sync_shots(alpha: float, now: int) -> void:
 		var node: Node3D = _shots.get(s["id"])
 		var src: Fighter = s["source"]
 		var bolt: bool = src.kind == "unit" and src.card["id"] == "crossbowman"
+		var gust: bool = src.kind == "unit" and src.card["id"] == "griffin"
 		var fire: bool = src.splash_radius > 0.0
 		if node == null:
 			if bolt:
-				node = Fx.bolt()
+				node = HitFx.bolt(SIDE_SHOT[src.side])
 			elif fire:
 				node = Fx.mage_fireball()
+			elif gust:
+				node = HitFx.gust_blade(WIND)
 			else:
-				node = Fx.orb(_shot_color(s), 0.22 if src.kind == "tower" else 0.26)
+				node = HitFx.charge(_shot_color(s), 0.27 if src.kind == "tower" else 0.25)
 			node.set_meta("from", _source_point(src))
 			add_child(node)
 			_shots[s["id"]] = node
@@ -321,6 +379,11 @@ func _sync_shots(alpha: float, now: int) -> void:
 			continue
 		var dir := b - a
 		node.position = p
+		if gust:
+			HitFx.aim_blade(node, dir)
+			continue
+		if not bolt:
+			HitFx.spin_charge(node, Time.get_ticks_msec() / 1000.0)
 		if dir.length() > 0.01:
 			node.look_at(p + dir, Vector3.UP)
 	for id in _shots.keys():

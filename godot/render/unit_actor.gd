@@ -39,6 +39,8 @@ var _heading := 0.0
 var _height := 1.0
 var _last_hp := -1.0
 var _flash := 0.0
+var _flash_wait := 0.0
+var _flash_due := 0.0
 ## Белая подсветка «сюда попадёт заклинание» (задаёт battle_view, 0 — нет).
 var target_glow := 0.0
 ## Отлёт от взрыва огненной руны (только картинка).
@@ -221,8 +223,16 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 	if not _griffin and _landed:
 		_apply_recoil()
 	if _last_hp >= 0 and u.hp < _last_hp:
-		_flash = 1.0
+		if _flash_wait > 0.0:
+			_flash_due = _flash_wait
+		else:
+			_flash = 1.0
+	_flash_wait = 0.0
 	_last_hp = u.hp
+	if _flash_due > 0.0:
+		_flash_due -= delta
+		if _flash_due <= 0.0:
+			_flash = 1.0
 	if _flash > 0.0:
 		_flash = maxf(0.0, _flash - delta * 7.0)
 		Toon.flash(_model, maxf(_flash, target_glow))
@@ -259,6 +269,12 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 		_play(_spec["walk"] if walking else _spec["idle"])
 		if walking:
 			_anim.speed_scale = clampf(_pace / _spec["walk_speed"], 0.24, 1.65)
+
+
+## Удар ближнего боя: вспышку от потери здоровья показать через wait секунд,
+## когда оружие в анимации дойдёт до цели.
+func hold_flash(wait: float) -> void:
+	_flash_wait = wait
 
 
 ## Сначала падает только модель. Круг и полоска остаются на своих местах.

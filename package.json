@@ -22,7 +22,8 @@
     "godot:ios": "pnpm godot:sync && mkdir -p godot/build/ios && /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --export-debug iOS build/ios/RuneSiege.ipa",
     "godot:replays": "node tools/export-replays.mjs",
     "godot:art": "sh tools/godot-art/run.sh",
-    "godot:showcase": "sh tools/sync-godot-data.sh && /Applications/Godot.app/Contents/MacOS/Godot --path godot -s tests/showcase.gd"
+    "godot:showcase": "sh tools/sync-godot-data.sh && /Applications/Godot.app/Contents/MacOS/Godot --path godot -s tests/showcase.gd",
+    "godot:attacks": "sh tools/sync-godot-data.sh && /Applications/Godot.app/Contents/MacOS/Godot --path godot --resolution 720x1280 -s tests/attacks.gd"
   },
   "dependencies": {
     "three": "^0.187.0"

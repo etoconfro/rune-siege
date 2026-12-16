@@ -37,6 +37,8 @@ func _ready() -> void:
 	_build_field()
 	_build_decor()
 	add_child(Butterflies.new())
+	add_child(Ambience.new())
+	_build_mood()
 	_build_towers()
 	add_child(placement)
 	_camera = Camera3D.new()
@@ -130,6 +132,21 @@ func _build_light() -> void:
 	sun.shadow_normal_bias = 1.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 60
+
+
+## Настроение кадра поверх 3D, но под интерфейсом: тёплый свет солнца слева сверху
+## и мягкое затемнение краёв.
+func _build_mood() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 0
+	add_child(layer)
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://render/mood.gdshader")
+	rect.material = m
+	layer.add_child(rect)
 
 
 ## Поле, луга, мосты и бортик — рисунок браузерной версии (godot/art/field.glb,
@@ -376,8 +393,9 @@ static func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
-func shake() -> void:
-	_shake_left = 0.18
+## Тряска камеры. strength 1 — взрыв руны, меньше — удар голема.
+func shake(strength := 1.0) -> void:
+	_shake_left = maxf(_shake_left, 0.18 * strength)
 
 
 func _process(delta: float) -> void:

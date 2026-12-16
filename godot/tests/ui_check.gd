@@ -65,7 +65,7 @@ func _init() -> void:
 	sim.match_state.result = "enemy"
 	for i in 120:
 		await process_frame
-	var again: Button = hud._result.get_node("Box").get_child(3).get_child(0)
+	var again: Control = hud._result.get_node("Box").find_child("Again", true, false)
 	var center := again.get_global_rect().get_center()
 	_mouse(center, true)
 	await process_frame
