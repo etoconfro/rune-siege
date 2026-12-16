@@ -1,5 +1,7 @@
+import * as THREE from "three";
+
 // «Ощущение» бойцов: выпад при ударе, отдача, отлёт от попадания, приземление, плавный поворот.
-// Только показ: позиции в симуляции не меняются, всё это — смещения модели на доли клетки.
+// Только показ: позиции в симуляции не меняются, всё это — смещения модели в кадре.
 
 export interface Swing {
   /** Сколько длится движение удара, мс. */
@@ -98,31 +100,39 @@ export class Recoil {
   private originZ = 0;
   private originY = 0;
   private falling = false;
+  private landed = false;
 
-  kick(now: number, dx: number, dz: number, distance: number, high: boolean) {
+  launch(now: number, dx: number, dz: number, radius: number, fire: boolean, high: boolean) {
+    const power = (fire ? 2.35 : 2.1) * (1 - (0.25 * Math.hypot(dx, dz)) / radius);
+    this.kick(now, dx, dz, high ? power : power * 0.09, high);
+  }
+
+  kick(now: number, dx: number, dz: number, distance: number, high: boolean, lethal = false) {
     // Слабое попадание не должно обрывать уже начавшееся падение.
-    if (this.falling || (!high && this.high && now - this.start < 440)) return;
+    if (this.falling || (!lethal && !high && this.high && now - this.start < 950)) return;
     const length = Math.hypot(dx, dz);
     this.dx = length ? (dx * distance) / length : distance;
     this.dz = length ? (dz * distance) / length : 0;
     this.start = now;
     this.high = high;
+    this.landed = false;
     this.originX = this.x;
     this.originZ = this.z;
     this.originY = this.lift;
   }
 
-  die(now: number, fallbackYaw: number, weight: number) {
-    if (now - this.start > 550) {
-      this.dx = -Math.sin(fallbackYaw) * 0.25 * weight;
-      this.dz = -Math.cos(fallbackYaw) * 0.25 * weight;
-      this.high = false;
-    } else if (!this.high) {
-      this.dx *= 2;
-      this.dz *= 2;
+  die(now: number, fallbackYaw: number, weight: number, calm = false) {
+    const recent = now - this.start <= 550;
+    this.high = recent && this.high && !calm;
+    if (!this.high) {
+      const angle = recent ? Math.atan2(this.dx, this.dz) : fallbackYaw + Math.PI;
+      const distance = (calm ? 0.18 : 1.35) * weight;
+      this.dx = Math.sin(angle) * distance;
+      this.dz = Math.cos(angle) * distance;
     }
     this.start = now;
     this.falling = true;
+    this.landed = false;
     // Начинаем с текущего положения, включая незавершённый отлёт.
     this.originX = this.originZ = 0;
     this.originY = this.lift;
@@ -131,16 +141,24 @@ export class Recoil {
 
   update(now: number) {
     const t = (now - this.start) / 1000;
-    if (!Number.isFinite(t)) return;
+    if (!Number.isFinite(t)) return false;
     const slide = this.high || this.falling;
-    const flight = this.high ? 0.36 : 0.3;
-    const rise = this.falling ? 1 : 1 - smooth((t - 0.39) / 0.34);
-    const travel = slide ? (1 - (1 - Math.min(1, t / 0.48)) ** 2) * rise : knockback(t / 0.28);
+    const flight = this.high ? 0.7 : 0.52;
+    const rise = this.falling ? 1 : 1 - smooth((t - 0.9) / 0.45);
+    const travel = slide
+      ? (1 - (1 - Math.min(1, t / (flight + 0.12))) ** 2) * rise
+      : knockback(t / 0.28);
     const carry = 1 - smooth(t / 0.18);
     this.x = this.originX * carry + this.dx * travel;
     this.z = this.originZ * carry + this.dz * travel;
-    this.lift = this.originY * carry + (slide ? bounce(t, flight, this.high ? 0.72 : 0.34) : 0);
-    this.tilt = this.high && !this.falling ? 1.25 * smooth(t / flight) * rise : 0;
+    this.lift = this.originY * carry + (slide ? bounce(t, flight, this.high ? 1.8 : 0.72) : 0);
+    // Полный оборот, затем плашмя на землю. У погибшего есть свой клип падения.
+    const spin = Math.PI * 2 * smooth(t / flight);
+    this.tilt = this.high && t < flight ? spin : 0;
+    if (this.high && !this.falling) this.tilt += 1.4 * smooth(t / flight) * rise;
+    if (!slide || this.landed || t < flight) return false;
+    this.landed = true;
+    return true;
   }
 }
 
@@ -159,8 +177,24 @@ export class Glide {
   }
 
   roll(turnRate: number, dt: number) {
-    const target = Math.max(-0.52, Math.min(0.52, -turnRate * 0.1));
+    const target = Math.max(-0.86, Math.min(0.86, -turnRate * 0.18));
     this.bank += (target - this.bank) * (1 - Math.exp(-8 * dt));
     return this.bank;
   }
+}
+
+/** Клип падения длится 900 мс, затем 1,2 с в покое и короткое исчезновение. */
+export function deathScale(ms: number) {
+  return 1 - smooth((ms - 2100) / 200);
+}
+
+// Вращаем вокруг центра тела, а не вокруг ступней. Ось перпендикулярна удару.
+const axis = new THREE.Vector3();
+export function tumble(pose: THREE.Group, r: Recoil, yaw: number, rat: boolean) {
+  const angle = Math.atan2(r.x, r.z) - yaw;
+  axis.set(Math.cos(angle), 0, -Math.sin(angle));
+  pose.quaternion.setFromAxisAngle(axis, r.tilt);
+  const pivot = rat ? 0.4 : 0.95;
+  pose.position.set(0, -pivot, 0).applyQuaternion(pose.quaternion);
+  pose.position.y += pivot * (1 - 0.55 * Math.abs(Math.sin(r.tilt)));
 }
