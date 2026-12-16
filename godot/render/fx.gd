@@ -61,16 +61,63 @@ static func sprite_material(name: String, additive: bool) -> StandardMaterial3D:
 	return m
 
 
+## Свободные частицы храним вне дерева. На Mobile выключенные эмиттеры в
+## сцене дают чёрные квадраты. Пул принадлежит сцене и освобождается вместе с ней.
+class ParticlePool extends Node:
+	const LIMIT := 36
+	var spare: Array[CPUParticles3D] = []
+
+	func _ready() -> void:
+		for i in 10:
+			spare.append(_make())
+
+	func _make() -> CPUParticles3D:
+		var p := CPUParticles3D.new()
+		p.mesh = QuadMesh.new()
+		p.one_shot = true
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.finished.connect(_release.bind(p), CONNECT_DEFERRED)
+		return p
+
+	func take() -> CPUParticles3D:
+		var p: CPUParticles3D = spare.pop_back() if not spare.is_empty() else _make()
+		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINT
+		p.initial_velocity_min = 0
+		p.initial_velocity_max = 0
+		p.damping_min = 0
+		p.damping_max = 0
+		p.scale_amount_curve = null
+		return p
+
+	func _release(p: CPUParticles3D) -> void:
+		if spare.size() >= LIMIT:
+			p.queue_free()
+		else:
+			p.get_parent().remove_child(p)
+			spare.append(p)
+
+	func _exit_tree() -> void:
+		for p in spare:
+			p.free()
+		spare.clear()
+
+
+static func pool(parent: Node) -> ParticlePool:
+	var store := parent.get_node_or_null("ParticlePool") as ParticlePool
+	if not store:
+		store = ParticlePool.new()
+		store.name = "ParticlePool"
+		parent.add_child(store)
+	return store
+
+
 ## Облачко частиц-картинок. fade — цвета по времени жизни (последний обычно прозрачный).
 static func sprites(parent: Node, pos: Vector3, tex: String, additive: bool, fade: Array, amount: int, size: float, life: float) -> CPUParticles3D:
-	var p := CPUParticles3D.new()
-	p.one_shot = true
+	var p := pool(parent).take()
 	p.explosiveness = 0.9
 	p.amount = amount
 	p.lifetime = life
-	var quad := QuadMesh.new()
-	quad.size = Vector2(size, size)
-	p.mesh = quad
+	(p.mesh as QuadMesh).size = Vector2.ONE * size
 	p.material_override = sprite_material(tex, additive)
 	p.color_ramp = _ramp(fade)
 	p.direction = Vector3.UP
@@ -83,8 +130,7 @@ static func sprites(parent: Node, pos: Vector3, tex: String, additive: bool, fad
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.position = pos
 	parent.add_child(p)
-	p.emitting = true
-	p.finished.connect(p.queue_free)
+	p.restart()
 	return p
 
 

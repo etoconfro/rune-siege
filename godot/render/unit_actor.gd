@@ -40,6 +40,17 @@ var _last_hp := -1.0
 var _flash := 0.0
 
 
+## Подготовить общие сетки до боя, чтобы первый призыв не задерживал кадр.
+static func warm_up() -> void:
+	if _scenes.has("stone-golem"):
+		return
+	for kind in ["rune-guard", "crossbowman", "rat-pack", "griffin", "stone-golem"]:
+		for team in ["player", "enemy"]:
+			var actor := UnitActor.new()
+			actor.setup(Fighter.unit(Cards.by_id(kind), 0, team, 0, SimPos.new(0, 0)), true)
+			actor.free()
+
+
 func preview(u: Fighter, offset: Vector3) -> void:
 	setup(u, true)
 	position = offset
@@ -160,7 +171,10 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 	dir.y = 0
 	if dir.length() > 0.001:
 		var want := atan2(dir.x, dir.z)
-		_heading = lerp_angle(_heading, want, minf(1.0, delta * 12.0))
+		var rate := 16.0 if card_id == "stone-golem" else 26.0
+		_heading = lerp_angle(_heading, want, 1.0 - exp(-delta * rate))
+		if absf(angle_difference(_heading, want)) < 0.012:
+			_heading = want
 	_model.rotation.y = _heading
 	if _last_hp >= 0 and u.hp < _last_hp:
 		_flash = 1.0

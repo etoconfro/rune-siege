@@ -24,6 +24,7 @@ var _pending: Array = []
 var _accum := 0.0
 var _seed := 0
 var _prev := {}
+var _older := {}
 var _actors := {}
 var _dying: Array = []
 var _faces := {}
@@ -34,6 +35,8 @@ var _buildings := {}
 
 func _ready() -> void:
 	arena = get_parent().get_node("Arena")
+	Fx.pool(self)
+	UnitActor.warm_up()
 	restart()
 
 
@@ -46,6 +49,9 @@ func restart() -> void:
 		a.queue_free()
 	_dying.clear()
 	_pending.clear()
+	_prev.clear()
+	_older.clear()
+	_faces.clear()
 	_accum = 0.0
 	# Для проверки: RS_SEED=номер матча, RS_SKIP=сколько тиков промотать сразу.
 	var first := _seed_first()
@@ -90,7 +96,8 @@ func _physics_process(delta: float) -> void:
 	var step := 1.0 / SimCore.TICK_RATE
 	while _accum >= step and sim.match_state.result == "":
 		_accum -= step
-		_prev.clear()
+		_older = _prev
+		_prev = {}
 		for u in sim.units:
 			_prev[u.id] = u.pos
 		var batch := []
@@ -149,13 +156,25 @@ func _on_events(spells_before: Dictionary) -> void:
 
 
 func _process(delta: float) -> void:
-	var alpha := clampf(_accum * SimCore.TICK_RATE, 0.0, 1.0)
+	var subframe := Engine.get_physics_interpolation_fraction() / Engine.physics_ticks_per_second
+	var alpha := clampf((_accum + subframe) * SimCore.TICK_RATE, 0.0, 1.0)
+	if sim.match_state.result != "":
+		alpha = 1.0
 	var now := sim.tick_number()
 	_sync_units(alpha, delta, now)
 	_sync_buildings()
 	_sync_shots(alpha, now)
 	_sync_spells(alpha, now)
 	arena.sync_towers(sim)
+
+
+## Кубическая кривая Эрмита. Касательная на входе наследует прошлый шаг.
+## При остановке или развороте не продолжаем движение в старом направлении.
+static func interpolate_step(start: Vector3, previous: Vector3, step: Vector3, t: float) -> Vector3:
+	var incoming := Vector3.ZERO
+	if previous.dot(step) >= 0:
+		incoming = previous.limit_length(step.length())
+	return start + step*t + (incoming-step)*t*(1.0-t)*(1.0-t)
 
 
 func _sync_units(alpha: float, delta: float, now: int) -> void:
@@ -171,13 +190,15 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 			if u.member == 0:
 				sound.emit("spawn-" + u.card["id"])
 		var from: SimPos = _prev.get(u.id, u.pos)
-		var p := SimPos.new(lerpf(from.x, u.pos.x, alpha), lerpf(from.y, u.pos.y, alpha))
-		var world := ArenaGrid.sim_to_world(p)
-		var moving := SimPos.dist2(from, u.pos) > 1e-6
-		var face: Vector3 = world + Vector3(u.pos.x - from.x, 0, -(u.pos.y - from.y)) * 10.0
+		var start := ArenaGrid.sim_to_world(from)
+		var step := ArenaGrid.sim_to_world(u.pos) - start
+		var previous := start - ArenaGrid.sim_to_world(_older.get(u.id, from))
+		var world := interpolate_step(start, previous, step, alpha)
+		var moving := step.length_squared() > 1e-6
+		var face := world + step * 10.0
 		if not moving and _faces.has(u.id):
 			face = ArenaGrid.sim_to_world(_faces[u.id])
-		var speed := sqrt(SimPos.dist2(from, u.pos)) * SimCore.TICK_RATE
+		var speed := step.length() * SimCore.TICK_RATE
 		actor.sync(u, world, moving, face, delta, now - 1, alpha, speed)
 	for id in _actors.keys():
 		if not alive.has(id):

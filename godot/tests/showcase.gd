@@ -43,6 +43,7 @@ func _init() -> void:
 			await process_frame
 		await _save("place-%s.png" % id)
 	arena.placement.select({}, "player")
+	await _turn()
 	await _arrival()
 	await _fire()
 	arena.queue_free()
@@ -186,3 +187,24 @@ func _arrival() -> void:
 		if frame == 4 or frame == 15:
 			await _save("arrival-%d.png" % frame)
 	stage.queue_free()
+
+
+func _turn() -> void:
+	var battle := preload("res://render/battle_view.gd")
+	var start := Vector3(0,0,5)
+	for step in [Vector3.ZERO, Vector3.LEFT, Vector3.RIGHT, Vector3.BACK]:
+		assert(battle.interpolate_step(start, Vector3.RIGHT, step, 0.0) == start)
+		assert(battle.interpolate_step(start, Vector3.RIGHT, step, 1.0) == start + step)
+	assert(battle.interpolate_step(start, Vector3.RIGHT, Vector3.ZERO, 0.5) == start)
+	_camera(Vector3(0, 1, 5), 4.0)
+	var f := Fighter.unit(Cards.by_id("rune-guard"), 1, "enemy", 0, SimPos.new(0, -5))
+	var actor := UnitActor.new()
+	arena.add_child(actor)
+	actor.setup(f)
+	for i in 30:
+		var world := ArenaGrid.sim_to_world(f.pos)
+		var dir := Vector3.BACK if i < 24 else Vector3.RIGHT
+		actor.sync(f, world, true, world + dir, 1.0 / 60, 100)
+		await process_frame
+	await _save("turn.png")
+	actor.queue_free()
