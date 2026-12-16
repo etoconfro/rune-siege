@@ -40,6 +40,11 @@
 - `godot/render/sculpt.gd` и `rat_model.gd` — оригинальные объёмные модели и движения крыс, крылья и попона грифона, новая геометрия голема. RUNE SIEGE, CC0.
 - У голема сохранены скелет и четыре анимации из `units/stone-golem.glb` (Quaternius, CC0). Тело грифона взято из собственной модели `units/griffin.glb` (RUNE SIEGE, CC0). Браузерная версия использует прежние модели.
 
+## Рунный обелиск Godot
+
+- `godot/art/obelisk.glb` — своя модель проекта (Claude, 2026-12-17), RUNE SIEGE, CC0.
+  Строится скриптом `tools/blender/obelisk.py` (исходник `tools/blender/obelisk.blend`).
+
 ## Шрифт
 
 - **Rubik** (The Rubik Project Authors) — SIL Open Font License 1.1, Google Fonts.

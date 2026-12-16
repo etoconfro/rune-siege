@@ -257,7 +257,8 @@ func _source_point(src: Fighter) -> Vector3:
 	if src.kind == "tower":
 		return ArenaGrid.sim_to_world(src.pos, 4.9 if src.slot["kind"] == "king" else 4.15)
 	if src.kind == "building":
-		return ArenaGrid.sim_to_world(src.pos, 2.6)
+		# Выстрел из кристалла на лицевой стороне обелиска.
+		return ArenaGrid.sim_to_world(src.pos, 2.05) + Vector3(0, 0, 0.6)
 	if src.movement == "air":
 		return ArenaGrid.sim_to_world(src.pos, GriffinModel.ALTITUDE + 0.3)
 	return ArenaGrid.sim_to_world(src.pos, 1.3)

@@ -25,6 +25,7 @@ var _towers: Array = []
 var _bar_shader: Shader = preload("res://render/bar.gdshader")
 var _props: Node3D
 var _number_font: Font = preload("res://ui/fonts/rubik_black.tres")
+var _obelisk_scene: PackedScene = preload("res://art/obelisk.glb")
 var _glow_texture: Texture2D = preload("res://art/fx-glow.png")
 
 
@@ -454,31 +455,43 @@ func sync_towers(sim: Simulation) -> void:
 
 ## Обелиск цвета стороны с золотой руной (как ArenaView.obelisk) и полоска здоровья
 ## (тает со временем жизни).
+## Рунный обелиск: своя модель (tools/blender/obelisk.py → art/obelisk.glb).
+## Материалы ob_team и ob_team_dark перекрашиваются в цвет стороны.
 func make_obelisk(b: Fighter) -> Node3D:
 	var root := Node3D.new()
 	root.position = ArenaGrid.sim_to_world(b.pos)
-	var model: Node3D = _props.find_child("obelisk_" + b.side, true, false).duplicate()
-	model.transform = Transform3D.IDENTITY
+	var model: Node3D = _obelisk_scene.instantiate()
+	var team: Color = SIDE_COLOR[b.side]
+	for m in model.find_children("*", "MeshInstance3D", true, false):
+		var mi := m as MeshInstance3D
+		for i in mi.mesh.get_surface_count():
+			var src := mi.mesh.surface_get_material(i) as StandardMaterial3D
+			if src == null or not src.resource_name.begins_with("ob_team"):
+				continue
+			var mat := src.duplicate() as StandardMaterial3D
+			mat.albedo_color = team if src.resource_name == "ob_team" else team.darkened(0.42)
+			mi.set_surface_override_material(i, mat)
 	Toon.apply(model)
 	root.add_child(model)
+	# Свечение кристалла на лицевой стороне.
 	var halo := Sprite3D.new()
 	halo.texture = _glow_texture
 	halo.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	halo.pixel_size = 1.1 / float(_glow_texture.get_width())
+	halo.pixel_size = 1.5 / float(_glow_texture.get_width())
 	var hm := StandardMaterial3D.new()
 	hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	hm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 	hm.albedo_texture = _glow_texture
-	hm.albedo_color = Color("#ffde80")
+	hm.albedo_color = Color("#ffcf5a")
 	hm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	hm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	halo.material_override = hm
-	halo.position = Vector3(0, 1.96, 0.45)
+	halo.position = Vector3(0, 2.05, 0.7)
 	root.add_child(halo)
-	var bar := _make_bar(1.4, 0.18, SIDE_COLOR[b.side])
+	var bar := _make_bar(1.7, 0.36, SIDE_COLOR[b.side])
 	bar.name = "Bar"
-	bar.position.y = 3.6
+	bar.position.y = 4.75
 	root.add_child(bar)
 	return root
 
