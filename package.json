@@ -17,9 +17,10 @@
     "format:check": "prettier --check .",
     "check": "pnpm typecheck && pnpm test && pnpm format:check && pnpm build",
     "godot:sync": "sh tools/sync-godot-data.sh",
-    "godot:test": "pnpm godot:sync && /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --import && /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot -s tests/run.gd",
+    "godot:test": "sh tools/godot-test.sh",
     "godot:mac": "pnpm godot:sync && mkdir -p godot/build/mac && /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --export-release macOS \"build/mac/RUNE SIEGE.zip\"",
-    "godot:ios": "pnpm godot:sync && mkdir -p godot/build/ios && /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --export-debug iOS build/ios/RuneSiege.ipa"
+    "godot:ios": "pnpm godot:sync && mkdir -p godot/build/ios && /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --export-debug iOS build/ios/RuneSiege.ipa",
+    "godot:replays": "node tools/export-replays.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

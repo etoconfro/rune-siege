@@ -6,6 +6,7 @@ const TILT_DEG := 60.0
 const MODELS := "res://assets/models/buildings/"
 
 var _camera: Camera3D
+var _towers: Array[Node3D] = []
 
 
 func _ready() -> void:
@@ -26,8 +27,8 @@ func _ready() -> void:
 func _fit_camera() -> void:
 	var size := get_viewport().get_visible_rect().size
 	var aspect: float = size.x / maxf(size.y, 1.0)
-	var need_h := Grid.HEIGHT * sin(deg_to_rad(TILT_DEG)) + 3.0 * cos(deg_to_rad(TILT_DEG)) + 1.0
-	var need_w := Grid.WIDTH + 0.8
+	var need_h := ArenaGrid.HEIGHT * sin(deg_to_rad(TILT_DEG)) + 3.0 * cos(deg_to_rad(TILT_DEG)) + 1.0
+	var need_w := ArenaGrid.WIDTH + 0.8
 	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
 	_camera.size = maxf(need_h, need_w / aspect)
 
@@ -52,17 +53,18 @@ func _build_light() -> void:
 
 
 func _build_ground() -> void:
+	var grid := ArenaGrid.new()
 	var grass_a := _mat(Color("#7cc456"))
 	var grass_b := _mat(Color("#74bb4f"))
 	var river := _mat(Color("#3f9fd8"))
 	var bridge := _mat(Color("#b98a57"))
-	for row in Grid.HEIGHT:
-		for col in Grid.WIDTH:
+	for row in ArenaGrid.HEIGHT:
+		for col in ArenaGrid.WIDTH:
 			var cell := Vector2i(col, row)
-			var t := Grid.terrain(cell)
+			var t := grid.terrain_at(cell)
 			var box := MeshInstance3D.new()
 			var mesh := BoxMesh.new()
-			mesh.size = Vector3(Grid.CELL_SIZE, 0.2, Grid.CELL_SIZE)
+			mesh.size = Vector3(ArenaGrid.CELL_SIZE, 0.2, ArenaGrid.CELL_SIZE)
 			box.mesh = mesh
 			var h := -0.1
 			match t:
@@ -72,16 +74,17 @@ func _build_ground() -> void:
 				"bridge":
 					box.material_override = bridge
 					h = -0.05
+				"tower":
+					box.material_override = grass_a
 				_:
 					box.material_override = grass_a if (row / 2) % 2 == 0 else grass_b
-			box.position = Grid.sim_to_world(Grid.cell_center(cell), h)
+			box.position = ArenaGrid.sim_to_world(ArenaGrid.cell_center(cell), h)
 			add_child(box)
 
 
 func _build_towers() -> void:
-	for slot in Grid.PLAYER_TOWERS:
-		_place_tower(slot, "blue", slot["area"])
-		_place_tower(slot, "red", Grid.mirror_rect(slot["area"]))
+	for slot in ArenaGrid.all_towers():
+		_place_tower(slot, "blue" if slot["side"] == "player" else "red", slot["area"])
 
 
 func _place_tower(slot: Dictionary, color: String, area: Rect2i) -> void:
@@ -90,10 +93,11 @@ func _place_tower(slot: Dictionary, color: String, area: Rect2i) -> void:
 	var node := scene.instantiate() as Node3D
 	var s := area.size.x * 0.55
 	node.scale = Vector3(s, s, s)
-	node.position = Grid.sim_to_world(Grid.rect_center(area))
+	node.position = ArenaGrid.sim_to_world(ArenaGrid.rect_center(area))
 	if color == "red":
 		node.rotation_degrees.y = 180
 	add_child(node)
+	_towers.append(node)
 	var base := MeshInstance3D.new()
 	var plate := BoxMesh.new()
 	plate.size = Vector3(area.size.x - 0.1, 0.12, area.size.y - 0.1)
@@ -108,3 +112,9 @@ func _mat(c: Color) -> StandardMaterial3D:
 	m.albedo_color = c
 	m.roughness = 0.9
 	return m
+
+
+## Разрушенные башни скрываются. Порядок башен тот же, что в ArenaGrid.all_towers().
+func show_towers(sim: Simulation) -> void:
+	for i in _towers.size():
+		_towers[i].visible = sim.towers[i].hp > 0
