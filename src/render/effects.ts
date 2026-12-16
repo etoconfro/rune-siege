@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { SeededRandom } from "../sim/core";
 import type { RiverShape } from "./terrain";
-import { glowTexture, puffTexture, markTexture } from "./fxTextures";
+import { glowTexture, puffTexture, markTexture, blastTexture, crackTexture } from "./fxTextures";
 
 /**
  * Эффекты боя. Только показ: всё, что здесь происходит, уже случилось в симуляции.
@@ -180,6 +180,7 @@ class Decals {
     count: number,
     additive: boolean,
     y: number,
+    private readonly map?: THREE.Texture,
   ) {
     for (let i = 0; i < count; i++) {
       const mesh = new THREE.Mesh(
@@ -187,6 +188,7 @@ class Decals {
         new THREE.MeshBasicMaterial({
           transparent: true,
           depthWrite: false,
+          map: map ?? null,
           blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
           side: THREE.FrontSide,
         }),
@@ -218,7 +220,7 @@ class Decals {
     item.mesh.visible = true;
   }
 
-  update(now: number) {
+  update(now: number, calm: boolean) {
     for (const item of this.items) {
       if (!item.mesh.visible) continue;
       const t = Math.max(0, now - item.start) / item.duration;
@@ -228,7 +230,8 @@ class Decals {
       }
       const ease = 1 - (1 - t) ** 3;
       item.mesh.scale.setScalar(item.from + (item.to - item.from) * ease);
-      item.mesh.material.opacity = item.opacity * (1 - t) ** 1.5;
+      item.mesh.material.opacity =
+        Math.min(calm ? 0.24 : 1, item.opacity) * (1 - t) ** (this.map ? 0.8 : 1.5);
     }
   }
 }
@@ -241,7 +244,7 @@ class Marks {
   private next = 0;
   constructor(
     scene: THREE.Scene,
-    foot: boolean,
+    private readonly foot: boolean,
     count: number,
     private readonly lifetime: number,
   ) {
@@ -296,7 +299,9 @@ class Marks {
       this.mesh.setMatrixAt(n, slot.matrix);
       this.opacity.setX(
         n++,
-        0.72 * THREE.MathUtils.smoothstep((slot.end - now) / this.lifetime, 0, 0.9),
+        this.foot
+          ? 0.72 * THREE.MathUtils.smoothstep((slot.end - now) / this.lifetime, 0, 0.9)
+          : 0.96 * THREE.MathUtils.smoothstep(slot.end - now, 0, 1700),
       );
     }
     this.mesh.count = n;
@@ -377,6 +382,7 @@ interface Flight {
   start: number;
   duration: number;
   arc: number;
+  trail: number;
   color: THREE.Color;
   onHit?: () => void;
 }
@@ -402,6 +408,9 @@ export class Effects {
   private readonly smokePool: Particles;
   private readonly debrisPool: Particles;
   private readonly rings: Decals;
+  private readonly waves: Decals;
+  private readonly cracks: Decals;
+  private readonly shadows: THREE.InstancedMesh;
   private readonly scorches: Marks;
   private readonly footprints: Marks;
   private readonly shards: Particles;
@@ -415,6 +424,7 @@ export class Effects {
     start: 0,
     duration: 0,
     arc: 0,
+    trail: 0,
     color: new THREE.Color(),
   }));
   private readonly runes: Rune[] = [];
@@ -488,7 +498,9 @@ export class Effects {
     );
     this.debrisPool.mesh.castShadow = true;
     this.rings = new Decals(scene, new THREE.RingGeometry(0.82, 1, 48), 28, true, 0.09);
-    this.scorches = new Marks(scene, false, 8, 8500);
+    this.cracks = new Decals(scene, new THREE.PlaneGeometry(2, 2), 6, false, 0.052, crackTexture());
+    this.waves = new Decals(scene, new THREE.PlaneGeometry(2, 2), 6, true, 0.1, blastTexture());
+    this.scorches = new Marks(scene, false, 12, 7800);
     this.footprints = new Marks(scene, true, 36, 4800);
     this.shards = new Particles(
       scene,
@@ -533,7 +545,17 @@ export class Effects {
     );
     // Цвет у каждого заряда свой: заводим буфер цветов до первой отрисовки.
     this.orbs.setColorAt(0, WHITE);
-    for (const m of [this.bolts, this.orbs]) {
+    this.shadows = new THREE.InstancedMesh(
+      new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({
+        color: 0x160e18,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      }),
+      this.freeFlights.length,
+    );
+    for (const m of [this.bolts, this.orbs, this.shadows]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
       m.count = 0;
@@ -608,8 +630,9 @@ export class Effects {
     f.from.copy(from);
     f.to.copy(to);
     f.start = now;
-    f.duration = Math.max(90, (distance / speed) * 1000);
-    f.arc = Math.min(1.65, distance * (kind === "orb" ? 0.25 : kind === "rune" ? 0.19 : 0.14));
+    f.duration = Math.max(180, (distance / speed) * 1000);
+    f.trail = 0;
+    f.arc = Math.min(3.8, 0.6 + distance * (kind === "orb" ? 0.52 : kind === "rune" ? 0.42 : 0.34));
     f.color.set(color);
     f.onHit = onHit;
     this.flights.push(f);
@@ -621,7 +644,8 @@ export class Effects {
 
   private updateFlights(now: number) {
     let bolts = 0,
-      orbs = 0;
+      orbs = 0,
+      shadows = 0;
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const f = this.flights[i]!;
       const t = Math.max(0, now - f.start) / f.duration;
@@ -636,10 +660,30 @@ export class Effects {
       const p = this.flightPoint(f, t, this.tmp);
       const ahead = this.flightPoint(f, Math.min(1, t + 0.05), this.tmp2);
       const d = this.dummy;
+      const magic = f.kind === "orb" || f.kind === "rune";
+      d.position.set(p.x, 0.075, p.z);
+      d.rotation.set(0, Math.atan2(f.to.x - f.from.x, f.to.z - f.from.z), 0);
+      d.scale.set(magic ? 0.34 : 0.19, 1, magic ? 0.4 : 0.58);
+      d.updateMatrix();
+      this.shadows.setMatrixAt(shadows++, d.matrix);
       d.position.copy(p);
       d.lookAt(ahead);
-      // Направление полёта: след тянется штрихом назад.
-      if (f.kind === "orb" || f.kind === "rune") {
+      // Равные интервалы на параболе. На частых кадрах не удваиваем яркость следа.
+      if (!this.calm) {
+        for (; f.trail <= t; f.trail += 1 / 32) {
+          const life = 0.25 - ((t - f.trail) * f.duration) / 1000;
+          if (life > 0)
+            this.glow.spawn(
+              this.flightPoint(f, f.trail, this.tmp2),
+              this.tmp3.set(0, 0, 0),
+              f.color,
+              life,
+              magic ? 0.46 : 0.33,
+              { grow: -0.85 },
+            );
+        }
+      }
+      if (magic) {
         const rune = f.kind === "rune";
         d.scale.setScalar((rune ? 0.7 : 1) * (1 + 0.2 * Math.sin(now / 40)));
         d.updateMatrix();
@@ -647,32 +691,14 @@ export class Effects {
           this.orbs.setColorAt(orbs, this.tint.copy(f.color).lerp(WHITE, 0.55));
           this.orbs.setMatrixAt(orbs++, d.matrix);
         }
-        // След берёт точки той же параболы даже на редких кадрах.
-        if (!this.calm) {
-          this.glow.spawn(p, this.tmp2.set(0, 0, 0), f.color, 0.12, rune ? 0.4 : 0.55);
-          for (let k = 1; k <= 6; k++) {
-            const behind = t - k * 0.055;
-            if (behind < 0) break;
-            this.glow.spawn(
-              this.flightPoint(f, behind, this.tmp2),
-              this.tmp3.set(0, 0, 0),
-              f.color,
-              0.12,
-              0.25 - k * 0.027,
-            );
-          }
-        }
       } else {
-        // Светлый штрих за болтом и стрелой.
-        const back = this.tmp3.subVectors(p, ahead).normalize();
-        this.glow.spawn(p, this.tmp2.copy(back).multiplyScalar(5), f.color, 0.12, 0.1, {
-          drag: 8,
-        });
         d.scale.setScalar(f.kind === "arrow" ? 1.5 : 1.35);
         d.updateMatrix();
         if (bolts < this.bolts.instanceMatrix.count) this.bolts.setMatrixAt(bolts++, d.matrix);
       }
     }
+    this.shadows.count = shadows;
+    if (shadows) this.shadows.instanceMatrix.needsUpdate = true;
     this.bolts.count = bolts;
     this.orbs.count = orbs;
     this.bolts.instanceMatrix.needsUpdate = true;
@@ -684,12 +710,13 @@ export class Effects {
 
   /** Искры удара. */
   sparks(pos: THREE.Vector3, color: THREE.ColorRepresentation = 0xfff0b0, count = 8, power = 4) {
+    if (!this.calm) this.glow.spawn(pos, this.tmp2.set(0, 0, 0), color, 0.22, 1.1, { grow: -0.8 });
     for (let i = 0; i < count; i++) {
       const v = this.tmp2
         .set(rand(-1, 1), rand(0.2, 1.2), rand(-1, 1))
         .normalize()
-        .multiplyScalar(rand(0.5, 1) * power);
-      this.glow.spawn(pos, v, color, rand(0.15, 0.3), rand(0.1, 0.2), { gravity: 6, drag: 3 });
+        .multiplyScalar(rand(0.75, 1.6) * power);
+      this.glow.spawn(pos, v, color, rand(0.26, 0.46), rand(0.2, 0.4), { gravity: 6, drag: 3 });
     }
   }
 
@@ -754,6 +781,16 @@ export class Effects {
     foot: number,
     river: RiverShape,
   ) {
+    if (heavy) {
+      this.shake(0.34);
+      const at = this.tmp3.set(
+        pos.x + Math.cos(yaw) * foot * 0.52,
+        0,
+        pos.z - Math.sin(yaw) * foot * 0.52,
+      );
+      this.debris(at, 4, 0.65, 0x987356, true);
+      this.dust(at, 5, 0.95);
+    }
     const near = Math.abs(pos.z - river.center);
     if (near < river.half + 0.45) {
       const bridge = river.bridges.find((b) => pos.x >= b.x0 && pos.x <= b.x1);
@@ -804,10 +841,10 @@ export class Effects {
   bite(pos: THREE.Vector3) {
     for (let i = 0; i < 4; i++) {
       const sign = i % 2 ? 1 : -1;
-      const x = i < 2 ? -0.12 : 0.12;
-      const p = this.tmp.set(pos.x + x, pos.y + 0.26 * sign, pos.z - 0.12 * sign);
+      const x = i < 2 ? -0.21 : 0.21;
+      const p = this.tmp.set(pos.x + x, pos.y + 0.5 * sign, pos.z - 0.24 * sign);
       const v = this.tmp2.set(0, -sign * 2.8, sign * 1.4);
-      this.glow.spawn(p, v, 0xff9568, 0.145, 0.21);
+      this.glow.spawn(p, v, 0xff674d, 0.26, 0.42);
     }
   }
 
@@ -818,14 +855,14 @@ export class Effects {
       const v = this.tmp2
         .set(rand(-0.9, 0.9), rand(1, 2.8), rand(-0.9, 0.9))
         .addScaledVector(dir, rand(2, 5));
-      this.glow.spawn(pos, v, i % 2 ? 0xffb358 : 0xfff2da, 0.22, 0.17, { gravity: 9 });
+      this.glow.spawn(pos, v, i % 2 ? 0xff932e : 0xffe6ab, 0.36, 0.34, { gravity: 9 });
     }
   }
 
   /** Две встречные дуги закручивают мятный порыв. */
   gust(pos: THREE.Vector3, yaw: number, now: number) {
-    this.slash(pos, yaw, now, 0.86, 0x94ffe8);
-    this.slash(pos, yaw + Math.PI, now, 0.64, 0xc9ffff);
+    this.slash(pos, yaw, now, 1.62, 0x5bffcf);
+    this.slash(pos, yaw + Math.PI, now, 1.28, 0x9affff);
     this.sparks(pos, 0x80efde, 6, 3);
   }
 
@@ -833,13 +870,13 @@ export class Effects {
   shatter(top: THREE.Vector3, color: THREE.ColorRepresentation, king: boolean) {
     for (let i = 0; i < (king ? 14 : 10); i++) {
       const a = i * 2.4;
-      const speed = rand(1.5, 4.5);
+      const speed = rand(3.8, 7.5);
       this.shards.spawn(
         top,
-        this.tmp2.set(Math.cos(a) * speed, rand(-1, 4), Math.sin(a) * speed),
+        this.tmp2.set(Math.cos(a) * speed, rand(0.5, 5), Math.sin(a) * speed),
         i % 4 ? color : 0xe8faff,
         rand(3, 4.5),
-        rand(0.52, 0.94),
+        rand(0.95, 1.65),
         { gravity: 16, drag: 0.5 },
       );
     }
@@ -889,7 +926,7 @@ export class Effects {
   muzzle(pos: THREE.Vector3, color: THREE.ColorRepresentation = 0xfff0c0) {
     for (let i = 0; i < 5; i++) {
       const v = this.tmp2.set(rand(-1, 1), rand(0.2, 1), rand(-1, 1)).multiplyScalar(1.4);
-      this.glow.spawn(pos, v, color, rand(0.12, 0.2), rand(0.1, 0.18), { drag: 4 });
+      this.glow.spawn(pos, v, color, rand(0.18, 0.3), rand(0.2, 0.36), { drag: 4 });
     }
   }
 
@@ -916,15 +953,90 @@ export class Effects {
     now: number,
     color: THREE.ColorRepresentation = 0xfff1c8,
   ) {
-    this.rings.show(pos, color, this.calm ? 0.24 : 0.8, 420, radius * 0.2, radius, now);
+    this.rings.show(pos, color, this.calm ? 0.24 : 0.95, 560, radius * 0.2, radius, now);
+  }
+
+  /** Порыв от каждого крыла раздвигает две струйки пыли. */
+  downwash(pos: THREE.Vector3, yaw: number) {
+    if (this.calm) return;
+    for (let i = 0; i < 6; i++) {
+      const sign = i % 2 ? -1 : 1;
+      const x = Math.cos(yaw) * sign,
+        z = -Math.sin(yaw) * sign;
+      const p = this.tmp.set(
+        pos.x + x * 0.7 + rand(-0.22, 0.22),
+        0.14,
+        pos.z + z * 0.7 + rand(-0.22, 0.22),
+      );
+      this.smokePool.spawn(
+        p,
+        this.tmp2.set(x * 4, rand(0.6, 1.2), z * 4),
+        0xe3cb94,
+        0.46,
+        rand(0.2, 0.34),
+        { drag: 2, grow: 0.8 },
+      );
+    }
+  }
+
+  slam(pos: THREE.Vector3, now: number) {
+    this.cracks.show(pos, 0xffffff, 1, 1450, 1.6, 3.95, now);
+    this.shockwave(pos, 3.5, now, 0xffce78);
+    this.dustRing(pos, 0.84, 3.2);
+    this.debris(pos, 12, 1.5, 0x948879, true);
+    this.shake(0.52);
+  }
+
+  /** Выброс по окружности с торможением и оседанием к земле. */
+  private dustRing(pos: THREE.Vector3, life: number, radius: number) {
+    const count = this.calm ? 10 : 24;
+    for (let i = 0; i < count; i++) {
+      const a = (i * 2 * Math.PI) / count,
+        x = Math.cos(a),
+        z = Math.sin(a);
+      const p = this.tmp.set(pos.x + x * radius * 0.26, 0.12, pos.z + z * radius * 0.26);
+      const v = this.tmp2.set(x * radius * 1.85, rand(0.9, 2.5), z * radius * 1.85);
+      this.smokePool.spawn(
+        p,
+        v,
+        i % 2 ? 0xc6a273 : 0xe7d1ac,
+        life * rand(0.84, 1.08),
+        rand(0.4, 0.7),
+        { drag: 2.4, gravity: 2.2, grow: 0.85 },
+      );
+    }
+  }
+
+  collapse(
+    pos: THREE.Vector3,
+    top: THREE.Vector3,
+    color: THREE.ColorRepresentation,
+    king: boolean,
+    width: number,
+    now: number,
+  ) {
+    this.shatter(top, color, king);
+    this.explosion(pos, king ? 4.3 : 3.5, now, king ? 0.88 : 0.72);
+    this.scorch(pos, width * 0.85, now);
+    this.debris(pos, king ? 40 : 28, width);
+    this.dustRing(pos, 2.65, width * 1.23);
+    for (let i = 0; i < 12; i++) {
+      const h = i / 12;
+      const p = this.tmp.set(pos.x + rand(-0.46, 0.46), 0.36 + h * 1.6, pos.z + rand(-0.46, 0.46));
+      const v = this.tmp2.set(rand(0.1, 0.6), 0.5 + h * 2.7, rand(-0.4, 0.2));
+      this.smokePool.spawn(p, v, i % 2 ? 0x504752 : 0x7a7070, 2.3 + h * 0.6, 0.76 + h * 0.54, {
+        grow: 1.05,
+        drag: 0.36,
+      });
+    }
   }
 
   /** Взрыв: вспышка, огонь, дым, кольцо, свет и тряска. */
-  explosion(pos: THREE.Vector3, radius: number, now: number, shake = 0.35) {
+  explosion(pos: THREE.Vector3, radius: number, now: number, shake = 0.56) {
     const center = this.tmp3.copy(pos).setY(0.42);
     const calm = this.calm;
     // Середину быстро освобождаем: огонь и пыль расходятся вдоль земли.
-    for (let i = 0; i < (calm ? 6 : 15); i++) {
+    for (let i = 0; i < (calm ? 6 : 22); i++) {
       const a = i * 2.4,
         x = Math.cos(a),
         z = Math.sin(a);
@@ -935,8 +1047,8 @@ export class Effects {
         p,
         v,
         i % 3 === 0 ? 0xffcf54 : i % 2 ? 0xff8326 : 0xe74e21,
-        rand(0.25, 0.48),
-        rand(0.56, 0.92),
+        rand(0.52, 0.84),
+        rand(0.82, 1.34),
         { drag: 2 },
       );
       this.smokePool.spawn(
@@ -948,21 +1060,21 @@ export class Effects {
         { drag: 2, gravity: 2, grow: 0.55 },
       );
     }
-    this.rings.show(pos, 0xffbd65, calm ? 0.22 : 0.82, 480, radius * 0.18, radius * 1.36, now);
+    this.waves.show(pos, 0xffffff, calm ? 0.18 : 1, 900, radius * 0.35, radius * 3.05, now);
     if (calm) return;
-    this.rings.show(pos, 0xffe2a1, 0.6, 320, radius * 0.12, radius * 1.1, now);
+    this.rings.show(pos, 0xffb239, 0.9, 690, radius * 0.12, radius * 1.66, now);
     for (let i = 0; i < 32; i++) {
       const a = i * 2.4;
-      const speed = rand(0.85, 2.2) * radius;
-      const v = this.tmp2.set(Math.cos(a) * speed, rand(2, 7), Math.sin(a) * speed);
-      this.glow.spawn(center, v, i % 3 ? 0xff7322 : 0xffbc48, rand(0.66, 1.35), rand(0.14, 0.32), {
-        drag: 0.95,
+      const speed = rand(6.5, 13.5);
+      const v = this.tmp2.set(Math.cos(a) * speed, rand(2.5, 8), Math.sin(a) * speed);
+      this.glow.spawn(center, v, i % 3 ? 0xff6415 : 0xffcc4d, rand(0.95, 1.58), rand(0.37, 0.68), {
+        drag: 0.48,
         gravity: 12,
       });
     }
     this.flash.position.set(pos.x, 1.6, pos.z);
     this.flashStart = now;
-    this.flashPower = 18 * Math.min(2, radius / 2);
+    this.flashPower = 29 * Math.min(2, radius / 2);
     this.shake(shake);
   }
 
@@ -989,7 +1101,7 @@ export class Effects {
         v,
         i % 4 === 0 ? 0xb5523c : color,
         chip ? 1.4 : rand(4.5, 6.5),
-        chip ? 0.25 : rand(0.38, 0.9),
+        chip ? 0.43 : rand(0.5, 1.1),
         {
           gravity: 14,
           drag: 0.5,
@@ -1146,10 +1258,13 @@ export class Effects {
   update(dt: number, now: number) {
     this.updateFlights(now);
     this.updateMeteors(now);
+    (this.glow.mesh.material as THREE.Material).opacity = this.calm ? 0.18 : 1;
     this.glow.update(dt);
     this.smokePool.update(dt);
     this.debrisPool.update(dt);
-    this.rings.update(now);
+    this.rings.update(now, this.calm);
+    this.waves.update(now, this.calm);
+    this.cracks.update(now, false);
     this.scorches.update(now);
     this.footprints.update(now);
     this.shards.update(dt);
@@ -1167,7 +1282,7 @@ export class Effects {
     }
     for (const item of this.slashes) {
       if (!item.mesh.visible) continue;
-      const t = Math.max(0, now - item.start) / 170;
+      const t = Math.max(0, now - item.start) / 280;
       if (t >= 1) {
         item.mesh.visible = false;
         continue;
@@ -1177,7 +1292,7 @@ export class Effects {
       item.mesh.scale.setScalar(item.size * (0.85 + 0.25 * e));
       item.mesh.material.opacity = (this.calm ? 0.3 : 0.95) * (1 - t) ** 1.4;
     }
-    const ft = (now - this.flashStart) / 320;
+    const ft = (now - this.flashStart) / 470;
     this.flash.intensity = !this.calm && ft < 1 ? this.flashPower * (1 - ft) ** 2 : 0;
     this.trauma = this.calm ? 0 : Math.max(0, this.trauma - dt * 1.6);
     const s = this.trauma * this.trauma * 0.55;

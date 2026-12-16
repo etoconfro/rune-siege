@@ -116,8 +116,8 @@ export function markTexture(foot: boolean) {
       return;
     }
     const smoke = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-    smoke.addColorStop(0, "#211012");
-    smoke.addColorStop(0.54, "#382121df");
+    smoke.addColorStop(0, "#09080c");
+    smoke.addColorStop(0.64, "#150f12ee");
     smoke.addColorStop(1, "#622a0a00");
     g.fillStyle = smoke;
     g.fillRect(-1, -1, 2, 2);
@@ -127,6 +127,55 @@ export function markTexture(foot: boolean) {
       g.beginPath();
       g.ellipse(0.55, 0, 0.16 + 0.13 * Math.sin(i * 3.3), 0.032, 0, 0, 2 * Math.PI);
       g.fill();
+    }
+  });
+}
+
+/** Яркая кромка ударной волны и рваные языки жара позади неё. */
+export function blastTexture() {
+  return canvas(512, (g, c) => {
+    g.translate(c, c);
+    const heat = g.createRadialGradient(0, 0, 0, 0, 0, c);
+    heat.addColorStop(0.4, "#ff450000");
+    heat.addColorStop(0.82, "#ff570090");
+    heat.addColorStop(0.9, "#ff9900e0");
+    heat.addColorStop(0.925, "#fff9ac");
+    heat.addColorStop(0.95, "#ffb125cf");
+    heat.addColorStop(1, "#ff650000");
+    g.fillStyle = heat;
+    g.fillRect(-c, -c, 2 * c, 2 * c);
+    g.fillStyle = "#ffdb6080";
+    for (let i = 0; i < 47; i++) {
+      g.rotate(2.4);
+      g.beginPath();
+      g.moveTo(0.91 * c, -6);
+      g.lineTo(c * (0.64 + 0.16 * Math.sin(i * 7)), -10);
+      g.lineTo(0.91 * c, 7);
+      g.fill();
+    }
+  });
+}
+
+/** Расходящиеся трещины с освещённым краем под кулаком голема. */
+export function crackTexture() {
+  return canvas(256, (g, c) => {
+    g.translate(c, c);
+    g.lineJoin = "bevel";
+    for (let i = 0; i < 11; i++) {
+      g.rotate(2.4);
+      const path = new Path2D();
+      path.moveTo(15, -3);
+      path.lineTo(57, 8);
+      path.lineTo(65, -3);
+      path.lineTo(108 + 18 * Math.sin(i * 7), 6);
+      path.lineTo(67, 2);
+      path.lineTo(58, 17);
+      path.closePath();
+      g.strokeStyle = "#ffc569";
+      g.lineWidth = 3;
+      g.stroke(path);
+      g.fillStyle = "#2d180d";
+      g.fill(path);
     }
   });
 }

@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { Glide, Recoil, DROP_MS, LAND_MS, SWINGS, knockback, landing, lunge, turn } from "./motion";
+import {
+  deathScale,
+  Glide,
+  Recoil,
+  DROP_MS,
+  LAND_MS,
+  SWINGS,
+  knockback,
+  landing,
+  lunge,
+  turn,
+} from "./motion";
 
 describe("ощущение бойцов", () => {
   it("выпад начинается и заканчивается на месте, с замахом назад и пиком вперёд", () => {
@@ -46,17 +57,19 @@ describe("отдача и полёт", () => {
   it("волна поднимает бойца, укладывает и возвращает в строй", () => {
     const r = new Recoil();
     r.kick(100, -3, 4, 1, true);
-    r.update(280);
-    expect(r.lift).toBeCloseTo(0.72);
+    r.update(450);
+    expect(r.lift).toBeCloseTo(1.8);
+    expect(r.tilt).toBeGreaterThan(Math.PI);
     expect(r.x / r.z).toBeCloseTo(-0.75);
-    r.kick(280, 1, 0, 0.1, false);
-    r.update(460);
+    r.kick(450, 1, 0, 0.1, false);
+    expect(r.update(799)).toBe(false);
+    expect(r.update(800)).toBe(true);
     expect(r.lift).toBeCloseTo(0);
     expect(r.tilt).toBeGreaterThan(1);
-    r.update(520);
+    expect(r.update(920)).toBe(false);
     expect(r.lift).toBeGreaterThan(0);
-    expect(r.lift).toBeLessThan(0.1);
-    r.update(850);
+    expect(r.lift).toBeLessThan(0.2);
+    r.update(1500);
     expect(Math.hypot(r.x, r.z, r.lift, r.tilt)).toBe(0);
   });
 
@@ -68,8 +81,47 @@ describe("отдача и полёт", () => {
     r.update(200);
     expect(r.lift).toBeGreaterThan(0);
     r.update(900);
-    expect(r.x).toBe(0);
-    expect(r.z).toBeCloseTo(-0.4);
+    expect(r.x).toBeCloseTo(0);
+    expect(r.z).toBeCloseTo(-1.35);
+    expect(r.lift).toBe(0);
+  });
+
+  it("смертельная волна сохраняет полёт, после падения тело остаётся на месте", () => {
+    const r = new Recoil();
+    r.launch(0, 1, 0, 2, true, true);
+    r.die(0, 0, 1);
+    r.update(350);
+    expect(r.lift).toBeCloseTo(1.8);
+    expect(r.update(790)).toBe(true);
+    r.update(1100);
+    expect(r.x).toBeGreaterThan(1.5);
+    expect(r.tilt).toBe(0);
+    expect(deathScale(2100)).toBe(1);
+    expect(deathScale(2300)).toBe(0);
+  });
+
+  it("добивающий удар в полёте меняет направление без второго кувырка", () => {
+    const r = new Recoil();
+    r.launch(0, 1, 0, 2, false, true);
+    r.update(350);
+    r.kick(350, 0, 1, 0.2, false, true);
+    r.die(350, 0, 1);
+    r.update(350);
+    expect(r.lift).toBeCloseTo(1.8);
+    r.update(1050);
+    expect(r.lift).toBe(0);
+    expect(r.z).toBeCloseTo(1.35);
+    expect(r.x).toBeCloseTo(0);
+    expect(r.tilt).toBe(0);
+  });
+
+  it("в спокойном режиме волна не подбрасывает и не крутит бойца", () => {
+    const r = new Recoil();
+    r.launch(0, 1, 0, 2, true, false);
+    r.update(60);
+    expect(r.x).toBeGreaterThan(0);
+    expect(r.x).toBeLessThan(0.25);
+    expect(r.tilt).toBe(0);
     expect(r.lift).toBe(0);
   });
 

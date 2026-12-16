@@ -254,6 +254,7 @@ export class GriffinActor {
   readonly body = new THREE.Group();
   private readonly pose = new THREE.Group();
   private readonly wings: { shoulder: THREE.Group; tip: THREE.Group; sign: number }[] = [];
+  downstroke = false;
   private phase = wingPhase.next() * Math.PI * 2;
   private readyAt = 0;
   private attackTime = -1;
@@ -307,7 +308,9 @@ export class GriffinActor {
     if (this.attackTime >= 0) this.attackTime += delta;
     const attacking = this.attackTime >= 0 && this.attackTime < 0.45;
     this.cruise += (Number(moving) - this.cruise) * (1 - Math.exp(-6 * delta));
+    const previous = this.phase;
     this.phase += delta * Math.PI * 2 * (1.8 + 0.6 * this.cruise);
+    this.downstroke = !attacking && Math.sin(previous) >= 0 && Math.sin(this.phase) < 0;
     // Взмах вниз резкий, подъём плавный: так полёт выглядит мощнее.
     const wave = Math.sin(this.phase);
     const flap = wave > 0 ? wave : -Math.pow(-wave, 0.6);

@@ -4,7 +4,20 @@ import { landscape } from "./scenery";
 import { Butterflies } from "./ambient";
 import { buildTerrain, type Terrain } from "./terrain";
 import { facing, targetPosition } from "./facing";
-import { DROP_MS, SWINGS, Glide, Recoil, landing, lunge, turn, type Swing } from "./motion";
+import { GriffinActor } from "./griffin";
+import { installPreview } from "./preview";
+import {
+  tumble,
+  deathScale,
+  DROP_MS,
+  SWINGS,
+  Glide,
+  Recoil,
+  landing,
+  lunge,
+  turn,
+  type Swing,
+} from "./motion";
 import { nearestAllowed, type GroundPoint } from "./placement";
 import { Effects } from "./effects";
 import { TICK_RATE } from "../sim/core";
@@ -224,6 +237,15 @@ export class ArenaView {
     private readonly models: Models,
   ) {
     this.fx = new Effects(this.scene, this.camera, canvas);
+    if (import.meta.env.DEV)
+      this.preview = installPreview(
+        this.scene,
+        models,
+        this.fx,
+        SIDE_GLOW.enemy,
+        crystalY(false),
+        UNIT_SIZE,
+      );
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     // Мягкая передача ярких цветов без пересвета: мультяшная палитра остаётся сочной.
@@ -481,6 +503,7 @@ export class ArenaView {
   private readonly obelisks = new Map<number, THREE.Object3D>();
   private readonly indicators = new Indicators(this.scene, this.camera);
   private readonly fx: Effects;
+  private readonly preview?: ReturnType<typeof installPreview>;
   /** Подписка на события боя (звук). */
   onEvent?: (event: ViewEvent) => void;
   private tick = 0;
@@ -544,7 +567,7 @@ export class ArenaView {
       const { mesh } = marker;
       const pos = mesh.position;
       const radius = mesh.scale.x;
-      this.fx.explosion(pos, radius, now, 0.3);
+      this.fx.explosion(pos, radius, now);
       this.fx.scorch(pos, radius, now);
       this.wave(pos, radius, marker.side, now, true);
       this.onEvent?.({ type: "explosion", pos });
@@ -665,11 +688,14 @@ export class ArenaView {
       }
       const king = slot.kind === "king";
       collapsed = true;
-      this.fx.shatter(crystal.getWorldPosition(new THREE.Vector3()), SIDE_GLOW[tower.side], king);
-      this.fx.explosion(root.position, king ? 3.6 : 2.85, now, king ? 0.85 : 0.6);
-      this.fx.scorch(root.position, slot.area.width * 0.65, now);
-      this.fx.debris(root.position, king ? 40 : 28, slot.area.width);
-      this.fx.dust(root.position, 16, slot.area.width, 0xada095);
+      this.fx.collapse(
+        root.position,
+        crystal.getWorldPosition(new THREE.Vector3()),
+        SIDE_GLOW[tower.side],
+        king,
+        slot.area.width,
+        now,
+      );
       this.onEvent?.({
         type: "tower-destroyed",
         king,
@@ -693,14 +719,13 @@ export class ArenaView {
           part.material.dispose();
         }
       }
-      const ruins = this.models.prop("ruins", slot.area.width * 0.84, 0.42);
+      const ruins = this.models.prop("ruins", slot.area.width * 0.98, 0.78);
       if (ruins) {
         ruins.position.copy(root.position);
         this.scene.add(ruins);
-        this.ruins.push(ruins);
       }
     }
-    for (const ruin of this.ruins) ruin.visible = !this.showPlacement;
+
     if (this.revision !== this.grid.revision || this.crowdRevision !== this.grid.crowdRevision) {
       this.placement();
       this.refreshColors();
@@ -792,8 +817,16 @@ export class ArenaView {
       );
       const { glide, recoil } = pawn;
       glide.follow(w.x, w.z, air, delta);
-      recoil.update(now);
+      const landed = recoil.update(now);
       root.position.set(glide.x + recoil.x, w.y + recoil.lift, glide.z + recoil.z);
+      if (landed) this.fx.dust(root.position, rat ? 5 : 9, rat ? 0.72 : 1.25);
+      const river = this.terrain.river;
+      if (
+        actor instanceof GriffinActor &&
+        actor.downstroke &&
+        Math.abs(w.z - river.center) > river.half
+      )
+        this.fx.downwash(root.position, root.rotation.y);
       // Пыль из-под ног: у голема тяжёлые редкие шаги, у крыс — мелкие частые.
       const stride = golem ? 620 : rat ? 260 : 400;
       if (moving && !air && !recoil.lift && now - pawn.stepAt > stride) {
@@ -813,7 +846,8 @@ export class ArenaView {
       const swing = pawn.swing;
       const swingT = swing ? (now - pawn.swingAt) / swing.duration : 1;
       const pose = pawn.pose;
-      pose.position.z = swing ? lunge(swingT, swing.reach) : 0;
+      pose.position.set(0, 0, swing ? lunge(swingT, swing.reach) : 0);
+      pose.rotation.y = 0;
       const follow = 1 - Math.exp(-10 * delta);
       pawn.lean += ((moving ? (golem ? 0.07 : rat ? 0.14 : 0.11) : 0) - pawn.lean) * follow;
       const swingLean = swing && swingT < 1 ? swing.lean * Math.sin(Math.PI * swingT) : 0;
@@ -829,12 +863,7 @@ export class ArenaView {
           ? glide.roll((root.rotation.y - oldYaw) / Math.max(0.001, delta), delta)
           : 0;
       pose.rotation.z = pawn.waddle + bank;
-      if (recoil.tilt) {
-        // Наклон относительно направления удара, даже если боец стоит боком.
-        const angle = Math.atan2(recoil.x, recoil.z) - root.rotation.y;
-        pose.rotation.x += Math.cos(angle) * recoil.tilt;
-        pose.rotation.z -= Math.sin(angle) * recoil.tilt;
-      }
+      if (recoil.tilt) tumble(pose, recoil, root.rotation.y, rat);
       // Появление: падает с высоты, сплющивается о землю и пружинит. Попадание: сплющивание.
       const hit = Math.max(0, 1 - (now - pawn.hitAt) / 130);
       let stretch = 1 - 0.2 * hit;
@@ -884,6 +913,7 @@ export class ArenaView {
         );
     }
     this.contacts.endFrame();
+    if (import.meta.env.DEV) this.preview?.(now, delta, this.indicators);
     this.fx.update(Math.min(delta, 0.1), now);
     this.fallen(now, delta);
     this.indicators.finish();
@@ -898,7 +928,7 @@ export class ArenaView {
     const frame = (now: number) => {
       if (this.lastFrame !== start) return;
       // На редких кадрах не оставляем осколки и камеру застывшими в полёте.
-      const end = Math.min(start + 2200, now);
+      const end = Math.min(start + 3200, now);
       while (last < end) {
         const step = Math.min(100, end - last);
         last += step;
@@ -906,7 +936,7 @@ export class ArenaView {
       }
       this.camera.position.copy(this.cameraBase).add(this.fx.shakeOffset);
       this.renderer.render(this.scene, this.camera);
-      if (now - start < 2200) requestAnimationFrame(frame);
+      if (now - start < 3200) requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
   }
@@ -927,27 +957,31 @@ export class ArenaView {
         });
         pawn.glide.x = root.position.x;
         pawn.glide.z = root.position.z;
-        recoil.die(now, root.rotation.y, heavy ? 0.35 : 1);
+        recoil.die(now, root.rotation.y, heavy ? 0.35 : 1, this.fx.calm);
         flash(pawn.flash, 0);
         pawn.pose.rotation.set(0, 0, 0);
-        pawn.pose.position.z = 0;
+        pawn.pose.position.set(0, 0, 0);
         actor?.die();
       }
       const age = now - pawn.dying;
-      recoil.update(now);
+      const landed = recoil.update(now);
       // У грифона собственное падение с высоты полёта.
       root.position.set(pawn.glide.x + recoil.x, air ? 2.25 : recoil.lift, pawn.glide.z + recoil.z);
-      if (age < 1100) {
+      if (landed) this.fx.dust(root.position, 8, heavy ? 1.8 : 1.1);
+      const scale = deathScale(age);
+      if (scale > 0) {
+        pawn.pose.rotation.set(0, 0, 0);
+        pawn.pose.position.set(0, 0, 0);
+        if (recoil.tilt) tumble(pawn.pose, recoil, root.rotation.y, unit.card.id === "rat-pack");
         actor?.updateDeath(Math.min(delta, age / 1000));
         if (!actor) pawn.pose.rotation.z = 1.45 * Math.min(1, age / 350);
-        const scale = 1 - THREE.MathUtils.smoothstep(age, 850, 1100);
         root.scale.setScalar(scale * UNIT_SIZE);
         if (air) root.position.y *= scale;
         this.indicators.shadow(root.position, (heavy ? 1.05 : 0.65) * scale * UNIT_SIZE, false);
         continue;
       }
       this.fx.soul(root.position, unit.side);
-      this.fx.puff(root.position, 4);
+      this.fx.puff(root.position, 8);
       actor?.dispose();
       for (const m of pawn.flash) m.dispose();
       this.lags.delete(id);
@@ -966,7 +1000,6 @@ export class ArenaView {
     return lag;
   }
 
-  private readonly ruins: THREE.Group[] = [];
   beforeTick(
     units: readonly Unit[],
     towers: readonly Tower[],
@@ -1004,7 +1037,7 @@ export class ArenaView {
           now,
           () => {
             const t = performance.now();
-            this.fx.shockwave(to, kind === "orb" ? 1 : 0.72, t, color);
+            this.fx.shockwave(to, kind === "orb" ? 2 : 1.44, t, color);
             this.fx.sparks(to, color, 7, 4.5);
             this.strike(aim, top, kind === "orb" ? 0.26 : 0.15, 50, t);
             this.onEvent?.({ type: "impact", id, pos: to });
@@ -1094,11 +1127,8 @@ export class ArenaView {
       pawn.stopUntil = t + (golem ? 130 : 85);
       if (golem) {
         const ground = to.clone().lerp(at, 0.35).setY(0);
-        this.fx.shockwave(ground, 2.4, t);
-        this.fx.dust(ground, 9, 1.4, 0xb8a68a);
-        this.fx.debris(ground, 6, 0.6, 0x9b8e7e, true);
+        this.fx.slam(ground, t);
         this.wave(ground, 2.4, unit.side, t, false);
-        this.fx.shake(0.16);
       } else if (id === "rat-pack") this.fx.bite(to);
       else {
         this.fx.sparks(to, 0xfff0b0, 9, 4);
@@ -1112,7 +1142,7 @@ export class ArenaView {
             .setY(at.y + 1.15),
           pawn.yaw,
           t,
-          1.15,
+          1.8,
         );
       }
       this.strike(aim, at, knock, 85, t);
@@ -1140,6 +1170,7 @@ export class ArenaView {
       p.z - from.z,
       knock * mass * (this.fx.calm ? 0.3 : 1),
       false,
+      aim.lethal,
     );
   }
 
@@ -1156,9 +1187,9 @@ export class ArenaView {
         dz = p.z - center.z;
       const distance = Math.hypot(dx, dz);
       if (distance > radius || (fire && u.hp >= pawn.hp)) continue;
-      const power = (fire ? 1.05 : 0.78) * (1 - (0.45 * distance) / radius);
+
       const high = !heavy && !air && !this.fx.calm;
-      pawn.recoil.kick(now, dx, dz, power * (high ? 1 : 0.2), high);
+      pawn.recoil.launch(now, dx, dz, radius, fire, high);
       pawn.contactBy = 0;
     }
   }
