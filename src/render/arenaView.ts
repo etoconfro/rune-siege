@@ -249,7 +249,7 @@ export class ArenaView {
         UNIT_SIZE,
       );
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 3));
     // Мягкая передача ярких цветов без пересвета: мультяшная палитра остаётся сочной.
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -270,9 +270,9 @@ export class ArenaView {
       far: 56,
     });
     sun.shadow.camera.updateProjectionMatrix();
-    // На телефонах карта теней меньше: тени чуть мягче, зато кадр рисуется быстрее.
+    // Карта теней крупная, чтобы края теней не были «лесенкой»; на телефонах вдвое меньше.
     const phone = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-    sun.shadow.mapSize.setScalar(phone ? 1024 : 2048);
+    sun.shadow.mapSize.setScalar(phone ? 2048 : 4096);
     sun.shadow.radius = 3;
     sun.shadow.normalBias = 0.035;
     sun.shadow.bias = -0.0003;
@@ -1426,8 +1426,8 @@ export class ArenaView {
     const frame = span / this.frames;
     this.framesFrom = now;
     this.frames = 0;
-    if (frame > 21 && this.quality > 0.5) {
-      this.quality = Math.max(0.5, this.quality - 0.15);
+    if (frame > 21 && this.quality > 0.7) {
+      this.quality = Math.max(0.7, this.quality - 0.1);
       this.smoothSince = now;
       this.resize();
     } else if (frame < 15 && this.quality < 1 && now - this.smoothSince > 8000) {
@@ -1441,12 +1441,12 @@ export class ArenaView {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     Object.assign(this.size, { w, h, dpr: window.devicePixelRatio });
-    // Чёткая картинка на телефонах, но не больше ~2,5 млн пикселей. quality снижается сам,
-    // если кадры не успевают (см. adapt): плавность важнее резкости.
-    const budget = Math.sqrt(2_500_000 / Math.max(1, w * h));
-    this.renderer.setPixelRatio(
-      Math.max(1, Math.min(window.devicePixelRatio, 2.5, budget) * this.quality),
-    );
+    // Рисуем в полном разрешении экрана (до 3×, но не больше ~5 млн пикселей), чтобы на
+    // телефоне не было видно пикселей. quality снижается сам, если кадры не успевают
+    // (см. adapt), но не ниже 2× на чётких экранах: ниже этого пиксели уже заметны.
+    const dpr = window.devicePixelRatio;
+    const full = Math.min(dpr, 3, Math.sqrt(5_000_000 / Math.max(1, w * h)));
+    this.renderer.setPixelRatio(Math.max(1, Math.min(dpr, 2, full), full * this.quality));
     this.renderer.setSize(w, h, false);
 
     const { width, height, cellSize } = this.grid.cfg;
