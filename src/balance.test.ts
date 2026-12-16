@@ -45,6 +45,7 @@ it.each(cards.filter((c) => c.type === "unit"))(
     const sim = new Simulation(new ArenaGrid());
     const tower = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
     sim.players.player.hand[0] = card;
+    sim.players.player.mana = 10;
     const handIndex = 0;
     sim.tick([
       {

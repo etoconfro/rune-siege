@@ -114,6 +114,7 @@ it.each(["stone-golem", "rune-guard", "griffin"])(
   "%s отвлекается на ближний обелиск, получает ответный урон",
   (id) => {
     const sim = battle();
+    sim.players.player.mana = 10;
     sim.tick([play(sim, id, 3, 14)]);
     advance(sim, 5);
     sim.tick([play(sim, "rune-obelisk", 3, 18, "enemy")]);

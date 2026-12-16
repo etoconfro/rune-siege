@@ -9,6 +9,8 @@ function setup() {
   const sim = new Simulation(new ArenaGrid(), undefined, { instantDeploy: true });
   const bot = new Bot("enemy", 81);
   for (const p of Object.values(sim.players)) p.hand.splice(0, 4, ...cards.slice(0, 4));
+  // Голем дороже стартовой маны: игроку, который создаёт угрозу, даём запас.
+  sim.players.player.mana = 10;
   return { sim, bot };
 }
 function next(sim: Simulation, bot: Bot) {
@@ -86,7 +88,9 @@ it("атакует слабую линию с 8 маны, за големом о
   expect(start.row).toBeGreaterThan(17);
   sim.tick([command!]);
   expect(sim.units[0]!.card.id).toBe("stone-golem");
-  expect(sim.players.enemy.mana).toBe(3);
+  expect(sim.players.enemy.mana).toBe(8 - sim.units[0]!.card.cost);
+  // Голем стоит 6: на поддержку-арбалетчика нужна ещё одна единица маны.
+  sim.players.enemy.mana += 1;
   const support = next(sim, bot);
   expect(support.pos.y).toBeGreaterThan(sim.units[0]!.pos.y);
   expect(laneOfCol(simToCell(support.pos)!.col)).toBe("right");
@@ -165,7 +169,8 @@ it("использует голема как щит против арбалет�
   ]);
   const archer = { ...sim.units[0]!, pos: cellCenter({ col: 3, row: 18 }) };
   const defender = { ...archer, side: "enemy" as const, id: archer.id + 1 };
-  const state = botState(sim, "enemy");
+  // Маны хватает на голема (6), но меньше порога атаки (8): проверяем выбор защиты.
+  const state = { ...botState(sim, "enemy"), mana: 7 };
   for (let tick = 0; tick <= 30; tick++)
     expect(bot.decide({ ...state, tick, units: [archer, defender] })).toEqual([]);
   const moves = [];
