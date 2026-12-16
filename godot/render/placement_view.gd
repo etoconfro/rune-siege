@@ -177,7 +177,24 @@ func hover(grid: BattleGrid, p: SimPos) -> void:
 				actor.face(_heading_goal(world + actor.position) - (world + actor.position))
 		"building":
 			var area := ArenaGrid.building_footprint(cell, int(_card["building"]["size"]))
+			var center := ArenaGrid.sim_to_world(ArenaGrid.rect_center(area))
+			if not _ghost:
+				_ghost = _building_ghost()
+				add_child(_ghost)
+			_ghost.position = Vector3(center.x, 0, center.z)
 			_show_range(ArenaGrid.sim_to_world(ArenaGrid.rect_center(area)), _card["building"]["attackRadius"], Color("#4f8cff"))
+
+
+## Полупрозрачный обелиск в точке постановки — тем же «призрачным» материалом, что у бойцов.
+func _building_ghost() -> Node3D:
+	var model: Node3D = preload("res://art/obelisk.glb").instantiate()
+	var ghost := ShaderMaterial.new()
+	ghost.shader = preload("res://render/ghost.gdshader")
+	ghost.render_priority = 3
+	for mesh in model.find_children("*", "MeshInstance3D", true, false):
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh.material_override = ghost
+	return model
 
 
 ## Куда боец пойдёт сразу после постановки: со своей половины — к ближайшему мосту,
