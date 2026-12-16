@@ -72,7 +72,11 @@ function hatchTexture() {
 }
 
 /** Наклон камеры от горизонта в градусах. Камера не вращается. */
-const CAMERA_PITCH_DEG = 52;
+const CAMERA_PITCH_DEG = 56;
+/** Угол обзора по вертикали. Небольшая перспектива: ближнее крупнее, дальнее уходит вглубь. */
+const CAMERA_FOV_DEG = 34;
+/** Бойцы крупнее моделей по умолчанию, в одну меру с телами в cards.json (+12%). */
+const UNIT_SIZE = 1.12;
 
 /** Высота каменного постамента под башней. */
 const PLINTH = 0.32;
@@ -86,27 +90,63 @@ function towerBar(slot: TowerSlot) {
 
 const SIDE_GLOW: Record<Side, number> = { player: 0x6fd2ff, enemy: 0xff6a5a };
 
-/** Границы неподвижной камеры. Отступы под текст задаются в экранных пикселях. */
-export function arenaFrame(
-  width: number,
-  height: number,
+/**
+ * Кадр неподвижной перспективной камеры: самое близкое положение, при котором все точки
+ * (углы поля и подписи башен) помещаются в холст с отступами в экранных пикселях.
+ */
+export function fitCamera(
+  points: readonly THREE.Vector3[],
   pitch: number,
-  highestBar: number,
+  fov: number,
   w: number,
   h: number,
 ) {
-  const half = (height * Math.sin(pitch)) / 2;
-  const upper = Math.max(half, highestBar);
   const label = 22,
     bottomPadding = 5;
-  const scale = Math.min(w / width, Math.max(1, h - label - bottomPadding) / (upper + half));
-  const center = (upper - half + (label - bottomPadding) / scale) / 2;
-  return {
-    left: -w / (2 * scale),
-    right: w / (2 * scale),
-    top: center + h / (2 * scale),
-    bottom: center - h / (2 * scale),
+  const camera = new THREE.PerspectiveCamera(fov, w / h, 0.1, 400);
+  const top = 1 - (2 * label) / h,
+    bottom = -1 + (2 * bottomPadding) / h;
+  const p = new THREE.Vector3();
+  const target = new THREE.Vector3();
+  const place = (distance: number) => {
+    camera.position.set(0, distance * Math.sin(pitch), target.z + distance * Math.cos(pitch));
+    camera.lookAt(target);
+    camera.updateMatrixWorld();
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity;
+    for (const point of points) {
+      p.copy(point).project(camera);
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minY = Math.min(minY, p.y);
+      maxY = Math.max(maxY, p.y);
+    }
+    return { minX, maxX, minY, maxY };
   };
+  /** Сдвигает точку взгляда по глубине, чтобы поле стояло по центру между отступами. */
+  const fit = (distance: number) => {
+    target.set(0, 0, 0);
+    let box = place(distance);
+    for (let i = 0; i < 24; i++) {
+      const error = (box.maxY + box.minY) / 2 - (top + bottom) / 2;
+      if (Math.abs(error) < 1e-5) break;
+      const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(fov) / 2);
+      target.z -= (error * halfHeight) / Math.sin(pitch);
+      box = place(distance);
+    }
+    return box.maxX <= 1 && box.minX >= -1 && box.maxY - box.minY <= top - bottom;
+  };
+  let near = 5,
+    far = 300;
+  for (let i = 0; i < 40; i++) {
+    const mid = (near + far) / 2;
+    if (fit(mid)) far = mid;
+    else near = mid;
+  }
+  fit(far);
+  return { position: camera.position.clone(), target: target.clone() };
 }
 
 interface Delayed {
@@ -185,7 +225,7 @@ export interface CellPick {
 export class ArenaView {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.OrthographicCamera();
+  private readonly camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, 0.5, 300);
   private readonly placementOverlay: THREE.InstancedMesh;
   private readonly terrain: Terrain;
   private readonly butterflies: Butterflies;
@@ -818,7 +858,7 @@ export class ArenaView {
       }
       // Появление: падает с высоты, сплющивается о землю и пружинит. Попадание: сплющивание.
       const hit = Math.max(0, 1 - (now - pawn.hitAt) / 130);
-      let stretch = 1 - 0.14 * hit;
+      let stretch = 1 - 0.2 * hit;
       let grow = 1;
       if (air) grow = 0.3 + 0.7 * easeOutBack(Math.min(1, (now - pawn.bornAt) / 260));
       else {
@@ -828,20 +868,20 @@ export class ArenaView {
       }
       // В покое боец «дышит».
       if (!moving && swingT >= 1) stretch *= 1 + 0.02 * Math.sin(now / 430 + unit.id * 1.7);
-      root.scale.setScalar(grow);
+      root.scale.setScalar(grow * UNIT_SIZE);
       pose.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
       // Вспышка при попадании: белый отсвет на 130 мс.
       if (hit > 0 || pawn.flashing) {
         flash(pawn.flash, this.fx.calm ? 0 : hit * 0.65);
         pawn.flashing = hit > 0;
       }
-      const ring = rat ? 0.5 : golem ? 0.98 : 0.72;
+      const ring = (rat ? 0.5 : golem ? 0.98 : 0.72) * UNIT_SIZE;
       this.indicators.ring(root.position, unit.side, ring);
       // Тень под бойцом: в прыжке и падении она меньше, чем на земле.
       const height = air ? 0 : root.position.y;
       this.indicators.shadow(
         root.position,
-        (air ? 0.8 : rat ? 0.6 : golem ? 1.18 : 0.74) / (1 + height * 0.35),
+        ((air ? 0.8 : rat ? 0.6 : golem ? 1.18 : 0.74) * UNIT_SIZE) / (1 + height * 0.35),
         air,
       );
       // Время появления: кольцо на земле заполняется, пока боец готовится.
@@ -858,7 +898,7 @@ export class ArenaView {
         this.indicators.health(
           root.position,
           unit.hp / unit.maxHp,
-          rat ? 1.4 : golem ? 3.65 : air ? 2.2 : 3.0,
+          (rat ? 1.4 : golem ? 3.65 : air ? 2.2 : 3.0) * UNIT_SIZE,
           rat ? 0.84 : golem ? 2.1 : 1.55,
           unit.side,
           this.trail(unit.id, unit.hp / unit.maxHp, pawn.hitAt, now, delta),
@@ -922,9 +962,9 @@ export class ArenaView {
         actor?.updateDeath(Math.min(delta, age / 1000));
         if (!actor) pawn.pose.rotation.z = 1.45 * Math.min(1, age / 350);
         const scale = 1 - THREE.MathUtils.smoothstep(age, 850, 1100);
-        root.scale.setScalar(scale);
+        root.scale.setScalar(scale * UNIT_SIZE);
         if (air) root.position.y *= scale;
-        this.indicators.shadow(root.position, (heavy ? 1.05 : 0.65) * scale, false);
+        this.indicators.shadow(root.position, (heavy ? 1.05 : 0.65) * scale * UNIT_SIZE, false);
         continue;
       }
       this.fx.soul(root.position, unit.side);
@@ -1072,7 +1112,7 @@ export class ArenaView {
     this.later(now + (swing ? swing.duration * swing.impact : 0), () => {
       const t = performance.now();
       const at = root.position;
-      pawn.stopUntil = t + (golem ? 95 : 60);
+      pawn.stopUntil = t + (golem ? 130 : 85);
       if (golem) {
         const ground = to.clone().lerp(at, 0.35).setY(0);
         this.fx.shockwave(ground, 2.4, t);
@@ -1096,7 +1136,7 @@ export class ArenaView {
           1.15,
         );
       }
-      this.strike(aim, at, knock, 60, t);
+      this.strike(aim, at, knock, 85, t);
     });
   }
 
@@ -1237,7 +1277,8 @@ export class ArenaView {
     if (overlay.instanceColor) overlay.instanceColor.needsUpdate = true;
   }
 
-  private highestBar = 0;
+  /** Точки, которые камера держит в кадре: углы поля и подписи башен. */
+  private readonly framePoints: THREE.Vector3[] = [];
   /** Время для шейдера флагов: полотнище колышется, древко стоит. */
   private readonly flagTime = { value: 0 };
   private readonly flagMaterials = new Map<THREE.Material, THREE.Material>();
@@ -1329,12 +1370,8 @@ export class ArenaView {
         root.add(flag);
       }
       root.position.set((first.x + last.x) / 2, 0, (first.z + last.z) / 2);
-      const pitch = THREE.MathUtils.degToRad(CAMERA_PITCH_DEG);
       const bar = towerBar(tower);
-      this.highestBar = Math.max(
-        this.highestBar,
-        bar * Math.cos(pitch) - root.position.z * Math.sin(pitch),
-      );
+      this.framePoints.push(new THREE.Vector3(root.position.x, bar, root.position.z));
       this.towers.set(tower, {
         root,
         bar,
@@ -1400,23 +1437,18 @@ export class ArenaView {
     );
     this.renderer.setSize(w, h, false);
 
-    const { width, height } = this.grid.cfg;
+    const { width, height, cellSize } = this.grid.cfg;
     const pitch = THREE.MathUtils.degToRad(CAMERA_PITCH_DEG);
-    // Верх кадра учитывает подписи замков. После разрушения камера остаётся на месте.
-    const frame = arenaFrame(
-      width * this.grid.cfg.cellSize,
-      height * this.grid.cfg.cellSize,
-      pitch,
-      this.highestBar,
-      w,
-      h,
+    // В кадре всё поле и подписи замков. После разрушения камера остаётся на месте.
+    const hw = (width * cellSize) / 2,
+      hh = (height * cellSize) / 2;
+    const corners = [-1, 1].flatMap((x) =>
+      [-1, 1].map((z) => new THREE.Vector3(x * hw, 0, z * hh)),
     );
-    Object.assign(this.camera, frame);
-    this.camera.near = 0.1;
-    this.camera.far = 200;
-    const dist = 60;
-    this.camera.position.set(0, dist * Math.sin(pitch), dist * Math.cos(pitch));
-    this.camera.lookAt(0, 0, 0);
+    const view = fitCamera([...corners, ...this.framePoints], pitch, CAMERA_FOV_DEG, w, h);
+    this.camera.aspect = w / h;
+    this.camera.position.copy(view.position);
+    this.camera.lookAt(view.target);
     this.cameraBase.copy(this.camera.position);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
