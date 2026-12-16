@@ -1,5 +1,6 @@
 import type { Side } from "../shared/grid";
 import { hostRoom, joinRoom, roomCode, type Channel } from "./peer";
+import { INPUT_DELAY, RELAY_DELAY } from "./lockstep";
 
 /**
  * Экран комнаты для игры с другом. ?host — создать комнату и показать ссылку,
@@ -10,6 +11,8 @@ export interface Online {
   channel: Channel;
   local: Side;
   seed: number;
+  /** Задержка ввода в тиках, одна на обоих. */
+  delay: number;
 }
 
 function overlay() {
@@ -39,7 +42,11 @@ function overlay() {
 /** Первое сообщение после соединения. */
 function next(channel: Channel): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
-    channel.onmessage = (data) => resolve(data as Record<string, unknown>);
+    channel.onmessage = (data) => {
+      // Снимаем обработчик: следующие письма подождут игру в канале и не потеряются.
+      channel.onmessage = undefined;
+      resolve(data as Record<string, unknown>);
+    };
   });
 }
 
@@ -50,11 +57,16 @@ export async function connectOnline(params: URLSearchParams): Promise<Online | n
   try {
     if (room) {
       ui.say("Подключаемся к другу…");
-      const channel = await joinRoom(room);
+      const channel = await joinRoom(room, (text) => ui.say(text));
       const hello = await next(channel);
       channel.send({ ready: true });
       ui.box.remove();
-      return { channel, local: "enemy", seed: Number(hello.seed) >>> 0 };
+      return {
+        channel,
+        local: "enemy",
+        seed: Number(hello.seed) >>> 0,
+        delay: Number(hello.delay) || INPUT_DELAY,
+      };
     }
     const code = roomCode();
     const url = `${location.origin}${location.pathname}?room=${code}${params.has("local") ? "&local" : ""}`;
@@ -73,14 +85,16 @@ export async function connectOnline(params: URLSearchParams): Promise<Online | n
       await navigator.clipboard?.writeText(url);
       share.textContent = "Скопировано";
     };
-    const channel = await hostRoom(code);
+    const channel = await hostRoom(code, (text) => ui.say(text));
     ui.say("Друг подключился!");
     const seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
+    // Через почтальонов ходы идут дольше: даём им больший запас.
+    const delay = channel.relayed ? RELAY_DELAY : INPUT_DELAY;
     const ready = next(channel);
-    channel.send({ seed });
+    channel.send({ seed, delay });
     await ready;
     ui.box.remove();
-    return { channel, local: "player", seed };
+    return { channel, local: "player", seed, delay };
   } catch (err) {
     ui.fail(err instanceof Error ? err.message : String(err));
     // Ждём, пока игрок нажмёт «Играть с ботом».

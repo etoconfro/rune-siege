@@ -9,7 +9,7 @@ import { ArenaGrid, worldToSim } from "./shared/grid";
 import { Bot, botState } from "./ai/bot";
 import { cardArt, mountHand } from "./hand";
 import { connectOnline } from "./net/lobby";
-import { INPUT_DELAY, Lockstep } from "./net/lockstep";
+import { Lockstep } from "./net/lockstep";
 import type { Side } from "./shared/grid";
 
 declare const __APP_VERSION__: string;
@@ -280,7 +280,8 @@ try {
   // Онлайн: ход уходит другу и выполняется у обоих через INPUT_DELAY тиков.
   // Пока ход в пути, ту же карту второй раз сыграть нельзя.
   const inFlight = new Map<number, number>();
-  const net = online && new Lockstep(local, (frame) => online.channel.send({ f: frame }));
+  const net =
+    online && new Lockstep(local, (frame) => online.channel.send({ f: frame }), online.delay);
   if (import.meta.env.DEV && net) Object.assign(window, { __net: net });
   const updateHand = mountHand(
     sim.players[local],
@@ -400,7 +401,7 @@ try {
         pending.length = 0;
         elapsed -= step;
         for (const [index, at] of inFlight)
-          if (sim.tickNumber > at + INPUT_DELAY) inFlight.delete(index);
+          if (net && sim.tickNumber > at + net.delay) inFlight.delete(index);
         if (online && sim.tickNumber % 40 === 0) {
           const hash = checksum();
           checks.set(sim.tickNumber, hash);

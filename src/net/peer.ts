@@ -1,8 +1,10 @@
 /**
  * Прямое соединение двух браузеров (WebRTC) для тестового онлайна.
  * Чтобы браузеры нашли друг друга, нужен «почтальон»: открытые бесплатные MQTT-серверы
- * (HiveMQ и Mosquitto). Через них один раз проходят приглашение и ответ с адресами. Сам бой
- * идёт напрямую между игроками. Библиотеки не нужны: WebRTC встроен в браузер.
+ * (HiveMQ и Mosquitto). Через них проходят приглашение и ответ с адресами. Сам бой идёт
+ * напрямую между игроками. Если прямой путь закрыт (роутер или оператор не пускает), через
+ * несколько секунд ходы начинают идти через тех же почтальонов: медленнее, но проходит везде.
+ * Библиотеки не нужны: WebRTC встроен в браузер.
  * Для проверки в двух вкладках одного браузера есть ?local: почтальон — BroadcastChannel.
  */
 
@@ -15,6 +17,8 @@ export interface Channel {
   send(data: unknown): void;
   onmessage?: (data: unknown) => void;
   onclose?: () => void;
+  /** true — ходы идут через почтальонов (прямое соединение не получилось). */
+  readonly relayed: boolean;
 }
 
 /** Код комнаты: 6 знаков без похожих букв и цифр. */
@@ -24,11 +28,10 @@ export function roomCode(): string {
   return [...bytes].map((b) => abc[b % abc.length]).join("");
 }
 
-interface Letter {
-  from: string;
-  kind: "offer" | "answer";
-  sdp: RTCSessionDescriptionInit;
-}
+type Letter =
+  | { from: string; kind: "offer" | "answer"; sdp: RTCSessionDescriptionInit }
+  | { from: string; kind: "data"; seq: number; body: unknown[] };
+type DataLetter = Extract<Letter, { kind: "data" }>;
 
 interface Mailbox {
   post(letter: Letter): Promise<void>;
@@ -150,50 +153,108 @@ async function gathered(pc: RTCPeerConnection): Promise<RTCSessionDescriptionIni
   return pc.localDescription!.toJSON() as RTCSessionDescriptionInit;
 }
 
-function wrap(dc: RTCDataChannel, pc: RTCPeerConnection, box: Mailbox): Channel {
-  const channel: Channel = {
-    send: (data) => {
-      if (dc.readyState === "open") dc.send(JSON.stringify(data));
-    },
-  };
-  // Письма, пришедшие раньше, чем игра повесила обработчик, не теряются.
+/** Общая часть канала: письма, пришедшие раньше, чем игра повесила обработчик, не теряются. */
+function makeChannel(relayed: boolean, send: (data: unknown) => void) {
   const early: unknown[] = [];
-  dc.onmessage = (event) => {
-    const data: unknown = JSON.parse(String(event.data));
-    if (channel.onmessage) {
-      for (const d of early.splice(0)) channel.onmessage(d);
-      channel.onmessage(data);
-    } else early.push(data);
-  };
   let handler: Channel["onmessage"];
+  let closed = false;
+  const channel = { relayed, send } as Channel;
   Object.defineProperty(channel, "onmessage", {
     get: () => handler,
     set: (fn: Channel["onmessage"]) => {
       handler = fn;
-      if (fn) for (const d of early.splice(0)) fn(d);
+      while (handler && early.length) handler(early.shift());
     },
   });
-  let closed = false;
-  const close = () => {
-    if (closed) return;
-    closed = true;
-    channel.onclose?.();
+  return {
+    channel,
+    deliver(data: unknown) {
+      if (handler) handler(data);
+      else early.push(data);
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      channel.onclose?.();
+    },
   };
-  dc.onclose = close;
+}
+
+/** Прямой канал между браузерами. */
+function direct(dc: RTCDataChannel, pc: RTCPeerConnection, box: Mailbox): Channel {
+  const c = makeChannel(false, (data) => {
+    if (dc.readyState === "open") dc.send(JSON.stringify(data));
+  });
+  dc.onmessage = (event) => c.deliver(JSON.parse(String(event.data)));
+  dc.onclose = c.close;
   pc.onconnectionstatechange = () => {
-    if (pc.connectionState === "failed" || pc.connectionState === "closed") close();
+    if (pc.connectionState === "failed" || pc.connectionState === "closed") c.close();
   };
   // Соединение установлено: почтальон больше не нужен.
   box.close();
-  return channel;
+  console.info("онлайн: прямое соединение");
+  return c.channel;
+}
+
+/** Письма с ходами от друга, пришедшие до того, как выбран путь. */
+class Inbox {
+  private readonly early: DataLetter[] = [];
+  private fn?: (letter: DataLetter) => void;
+  private resolveFirst: () => void = () => {};
+  readonly first = new Promise<void>((r) => (this.resolveFirst = r));
+  push(letter: DataLetter) {
+    this.resolveFirst();
+    if (this.fn) this.fn(letter);
+    else this.early.push(letter);
+  }
+  listen(fn: (letter: DataLetter) => void) {
+    this.fn = fn;
+    for (const letter of this.early.splice(0)) fn(letter);
+  }
+}
+
+/** Запасной путь: ходы идут через почтальонов. Пачка раз в 60 мс, чтобы не слать по письму на тик. */
+function relay(box: Mailbox, id: string, inbox: Inbox, pc: RTCPeerConnection): Channel {
+  pc.close();
+  let seq = 0;
+  let queue: unknown[] = [];
+  let timer = 0;
+  const flush = () => {
+    timer = 0;
+    const body = queue;
+    queue = [];
+    box.post({ from: id, kind: "data", seq: ++seq, body }).catch(() => {});
+  };
+  const c = makeChannel(true, (data) => {
+    queue.push(data);
+    timer ||= window.setTimeout(flush, 60);
+  });
+  let heard = performance.now();
+  inbox.listen((letter) => {
+    heard = performance.now();
+    for (const data of letter.body) c.deliver(data);
+  });
+  // Друг молчит 15 секунд — считаем, что он ушёл.
+  const watch = window.setInterval(() => {
+    if (performance.now() - heard < 15000) return;
+    // Почтальонов не закрываем: если друг вернётся во вкладку, бой продолжится.
+    window.clearInterval(watch);
+    c.close();
+  }, 2000);
+  console.info("онлайн: ходы через почтальонов");
+  return c.channel;
 }
 
 const me = () => roomCode() + roomCode();
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+/** ?relay — сразу запасной путь (проверка). */
+const forceRelay = () => new URLSearchParams(location.search).has("relay");
 
 /** Создатель комнаты: ждёт, пока друг откроет ссылку. */
-export async function hostRoom(code: string): Promise<Channel> {
+export async function hostRoom(code: string, say: (text: string) => void): Promise<Channel> {
   const id = me();
   const pc = new RTCPeerConnection({ iceServers: ICE });
+  const inbox = new Inbox();
   let guest: string | undefined;
   let resolveOffer: (l: Letter) => void = () => {};
   const offer = new Promise<Letter>((r) => (resolveOffer = r));
@@ -201,7 +262,7 @@ export async function hostRoom(code: string): Promise<Channel> {
     if (letter.kind === "offer" && letter.from !== id && !guest) {
       guest = letter.from;
       resolveOffer(letter);
-    }
+    } else if (letter.kind === "data" && letter.from === guest) inbox.push(letter);
   });
   const open = new Promise<RTCDataChannel>((resolve) => {
     pc.ondatachannel = (event) => {
@@ -210,39 +271,43 @@ export async function hostRoom(code: string): Promise<Channel> {
     };
   });
   const letter = await offer;
-  console.info("онлайн: приглашение получено");
+  if (letter.kind === "data") throw new Error("Неожиданное письмо");
+  say("Друг нашёлся, соединяемся…");
   await pc.setRemoteDescription(letter.sdp);
   await pc.setLocalDescription(await pc.createAnswer());
   await box.post({ from: id, kind: "answer", sdp: await gathered(pc) });
-  console.info("онлайн: ответ отправлен");
-  const dc = await withTimeout(open, "Не удалось соединиться напрямую. Попробуйте другую сеть");
-  return wrap(dc, pc, box);
+  const dc = await Promise.race([open, sleep(forceRelay() ? 0 : 6000).then(() => null)]);
+  return dc ? direct(dc, pc, box) : relay(box, id, inbox, pc);
 }
 
 /** Друг: подключается к комнате по коду из ссылки. */
-export async function joinRoom(code: string): Promise<Channel> {
+export async function joinRoom(code: string, say: (text: string) => void): Promise<Channel> {
   const id = me();
   const pc = new RTCPeerConnection({ iceServers: ICE });
+  const inbox = new Inbox();
+  let host: string | undefined;
   let resolveAnswer: (l: Letter) => void = () => {};
   const answer = new Promise<Letter>((r) => (resolveAnswer = r));
   const box = await mailbox(code, (letter) => {
-    if (letter.kind === "answer" && letter.from !== id) resolveAnswer(letter);
+    if (letter.kind === "answer" && letter.from !== id && !host) {
+      host = letter.from;
+      resolveAnswer(letter);
+    } else if (letter.kind === "data" && letter.from === host) inbox.push(letter);
   });
   const dc = pc.createDataChannel("game", { ordered: true });
   const open = new Promise<void>((resolve) => (dc.onopen = () => resolve()));
   await pc.setLocalDescription(await pc.createOffer());
   await box.post({ from: id, kind: "offer", sdp: await gathered(pc) });
-  console.info("онлайн: приглашение отправлено");
-  const reply = await withTimeout(answer, "Комната не отвечает. Попросите у друга новую ссылку");
-  console.info("онлайн: ответ получен");
+  const reply = await Promise.race([answer, sleep(20000).then(() => null)]);
+  if (!reply || reply.kind === "data")
+    throw new Error("Комната не отвечает. Попросите у друга новую ссылку");
+  say("Соединяемся…");
   await pc.setRemoteDescription(reply.sdp);
-  await withTimeout(open, "Не удалось соединиться напрямую. Попробуйте другую сеть");
-  return wrap(dc, pc, box);
-}
-
-function withTimeout<T>(promise: Promise<T>, message: string, ms = 20000): Promise<T> {
-  return Promise.race([
-    promise,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(message)), ms)),
+  // Создатель первым решает, какой путь: если от него пришли ходы через почтальонов — берём их.
+  const way = await Promise.race([
+    open.then(() => "direct" as const),
+    inbox.first.then(() => "relay" as const),
+    sleep(9000).then(() => "relay" as const),
   ]);
+  return way === "direct" ? direct(dc, pc, box) : relay(box, id, inbox, pc);
 }
