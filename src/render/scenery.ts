@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { cellToWorld, type ArenaConfig } from "../shared/grid";
 import type { Models, Prop } from "./models";
+import { celMaterial } from "./toon";
 import { WATER_LEVEL, decorRandom, riverShape } from "./terrain";
 
 /** Деревья, камни и кувшинки вокруг поля. Земля, вода и мосты — в terrain.ts. */
@@ -64,7 +65,10 @@ export function landscape(scene: THREE.Scene, models: Models, cfg: ArenaConfig) 
     prop.updateMatrixWorld(true);
     prop.traverse((node) => {
       if (!(node instanceof THREE.Mesh)) return;
-      const batch = new THREE.InstancedMesh(node.geometry, node.material, matrices.length);
+      const material = Array.isArray(node.material)
+        ? node.material.map(celMaterial)
+        : celMaterial(node.material);
+      const batch = new THREE.InstancedMesh(node.geometry, material, matrices.length);
       matrices.forEach((matrix, i) =>
         batch.setMatrixAt(i, matrix.clone().multiply(node.matrixWorld)),
       );

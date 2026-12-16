@@ -102,40 +102,51 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
     Y = (z: number) => (z + hh) * S;
   const rand = decorRandom(7);
 
-  // Трава: основной тон, клетки, пятна и травинки.
-  g.fillStyle = "#6db453";
+  // Трава в мультяшном духе: сочный ровный тон, полосы «стриженого газона»,
+  // крупные мягкие пятна и редкие рисованные кустики вместо тысяч травинок.
+  g.fillStyle = "#72c052";
   g.fillRect(0, 0, canvas.width, canvas.height);
   // Сетки на траве нет: клетки видны только при перетаскивании карты.
-  // Широкие полосы «стриженого газона» поперёк поля.
   for (let row = 0; row < cfg.height; row += 2) {
-    g.fillStyle = (row / 2) % 2 ? "rgba(255,255,200,0.035)" : "rgba(0,40,0,0.035)";
+    g.fillStyle = (row / 2) % 2 ? "rgba(255,255,190,0.07)" : "rgba(0,50,0,0.05)";
     g.fillRect(0, row * PX, canvas.width, 2 * PX);
   }
-  for (let i = 0; i < 320; i++) {
+  for (let i = 0; i < 90; i++) {
     const x = rand() * canvas.width,
       y = rand() * canvas.height,
-      r = (0.8 + rand() * 2.6) * PX;
-    const light = rand() < 0.5;
+      r = (1.2 + rand() * 2.4) * PX;
+    const light = rand() < 0.55;
     const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, light ? "rgba(160,215,110,0.2)" : "rgba(40,110,45,0.18)");
+    grad.addColorStop(0, light ? "rgba(170,225,110,0.22)" : "rgba(45,120,45,0.16)");
     grad.addColorStop(1, "rgba(0,0,0,0)");
     g.fillStyle = grad;
     g.fillRect(x - r, y - r, 2 * r, 2 * r);
   }
-  const blades = ["#4f9a3f", "#82c862", "#5fa84a", "#93d26c", "#477f37"];
+  // Кустик: три-пять толстых закруглённых травинок веером, темнее или светлее газона.
   g.lineCap = "round";
-  for (let i = 0; i < 16000 * K * K; i++) {
+  const tufts = ["#4f9d3a", "#5aa844", "#8fd166", "#9bdb72"];
+  for (let i = 0; i < 900 * K * K; i++) {
     const x = rand() * canvas.width,
       y = rand() * canvas.height;
-    const len = (3 + rand() * 6) * K,
-      angle = -Math.PI / 2 + (rand() - 0.5) * 1.1;
-    g.strokeStyle = blades[Math.floor(rand() * blades.length)]!;
-    g.globalAlpha = 0.35 + rand() * 0.35;
-    g.lineWidth = (1 + rand() * 1.2) * K;
-    g.beginPath();
-    g.moveTo(x, y);
-    g.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
-    g.stroke();
+    const color = tufts[Math.floor(rand() * tufts.length)]!;
+    const blades = 3 + Math.floor(rand() * 3);
+    const len = (5 + rand() * 4) * K;
+    g.strokeStyle = color;
+    g.lineWidth = 2.2 * K;
+    g.globalAlpha = 0.75;
+    for (let b = 0; b < blades; b++) {
+      const angle = -Math.PI / 2 + (b / (blades - 1) - 0.5) * 1.3;
+      const l = len * (b === Math.floor(blades / 2) ? 1 : 0.75);
+      g.beginPath();
+      g.moveTo(x, y);
+      g.quadraticCurveTo(
+        x + Math.cos(angle) * l * 0.3,
+        y + Math.sin(angle) * l * 0.6,
+        x + Math.cos(angle) * l,
+        y + Math.sin(angle) * l,
+      );
+      g.stroke();
+    }
   }
   g.globalAlpha = 1;
   for (let i = 0; i < 140; i++) {
@@ -182,10 +193,10 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
       }
     };
     layer("rgba(70,100,40,0.35)", (width / 2 + 0.12) * S, 10);
-    layer("#a8814e", (width / 2) * S, 8);
-    layer("#c9a66a", (width / 2 - 0.12) * S, 6);
+    layer("#b8894f", (width / 2) * S, 8);
+    layer("#e0bd7c", (width / 2 - 0.12) * S, 6);
     for (const [x, y] of samples) {
-      if (rand() > 0.5) continue;
+      if (rand() > 0.22) continue;
       const r = width * 0.42 * S;
       g.fillStyle = rand() < 0.5 ? "rgba(120,90,55,0.55)" : "rgba(235,215,170,0.6)";
       g.beginPath();
@@ -370,7 +381,7 @@ function paintMeadow() {
   canvas.width = canvas.height = size;
   const g = canvas.getContext("2d")!;
   const rand = decorRandom(31);
-  g.fillStyle = "#5b9a47";
+  g.fillStyle = "#64ad4a";
   g.fillRect(0, 0, size, size);
   const wrap = (draw: (x: number, y: number) => void, x: number, y: number) => {
     for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) draw(x + dx, y + dy);
@@ -393,14 +404,14 @@ function paintMeadow() {
     );
   }
   g.lineCap = "round";
-  for (let i = 0; i < 5000; i++) {
+  for (let i = 0; i < 1400; i++) {
     const x = rand() * size,
       y = rand() * size;
-    const len = (3 + rand() * 6) * K,
+    const len = 4 + rand() * 5,
       angle = -Math.PI / 2 + (rand() - 0.5) * 1.1;
-    g.strokeStyle = ["#467f36", "#73b257", "#548f41", "#86c066"][Math.floor(rand() * 4)]!;
+    g.strokeStyle = ["#4d913a", "#7cc05c", "#58a043", "#8fd06a"][Math.floor(rand() * 4)]!;
     g.globalAlpha = 0.4 + rand() * 0.3;
-    g.lineWidth = 1 + rand();
+    g.lineWidth = 2;
     wrap(
       (px, py) => {
         g.beginPath();

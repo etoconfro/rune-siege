@@ -519,7 +519,7 @@ export class Effects {
     this.debrisPool.mesh.castShadow = true;
     this.rings = new Decals(scene, new THREE.RingGeometry(0.82, 1, 48), 28, true, 0.09);
     this.waves = new Decals(scene, new THREE.PlaneGeometry(2, 2), 6, true, 0.1, blastTexture());
-    this.scorches = new Marks(scene, false, 12, 7800);
+    this.scorches = new Marks(scene, false, 12, 4500);
     this.footprints = new Marks(scene, true, 36, 4800);
     this.shards = new Particles(
       scene,
@@ -1097,7 +1097,7 @@ export class Effects {
   ) {
     this.shatter(top, color, king);
     this.explosion(pos, king ? 4.3 : 3.5, now, king ? 0.88 : 0.72);
-    this.scorch(pos, width * 0.85, now);
+    this.scorch(pos, width * 0.7, now);
     this.debris(pos, king ? 40 : 28, width);
     this.dustRing(pos, 2.65, width * 1.23);
     for (let i = 0; i < 12; i++) {
