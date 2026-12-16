@@ -53,7 +53,8 @@ it("сильнейший побеждает, погибший исчезает �
   until(sim, () => sim.units.length === 1);
   expect(sim.units[0]).toBe(winner);
   expect(loser!.hp).toBe(0);
-  expect(winner!.hp).toBe(winner!.maxHp);
+  // Кто первым дошёл на дистанцию удара, зависит от порядка хода; хватает одного ответного удара.
+  expect(winner!.hp).toBeGreaterThanOrEqual(winner!.maxHp - stats.damage);
   const before = winner!.pos;
   sim.tick([spawn("enemy", 14, sim.tickNumber)]);
   expect(sim.units[1]!.id).toBeGreaterThan(loser!.id);
@@ -99,12 +100,17 @@ it("башня стреляет только в пределах радиуса 
   const sim = battle(grid);
   const tower = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
   sim.tick([spawn("player", 4), spawn("player", 3)]);
-  const [far, near] = sim.units;
-  while (distanceSquared(near!.pos, tower.pos) > tower.attackRadius ** 2 && sim.tickNumber < 300) {
+  const inRange = () =>
+    sim.units.some((u) => distanceSquared(u.pos, tower.pos) <= tower.attackRadius ** 2);
+  while (!inRange() && sim.tickNumber < 300) {
     sim.tick();
-    expect(near!.hp).toBe(stats.hp);
+    for (const u of sim.units) expect(u.hp).toBe(stats.hp);
   }
-  expect(distanceSquared(near!.pos, tower.pos)).toBeLessThanOrEqual(tower.attackRadius ** 2);
+  expect(inRange()).toBe(true);
+  // Свои бойцы встают друг за другом, поэтому ближайшего определяем по факту.
+  const [near, far] = [...sim.units].sort(
+    (a, b) => distanceSquared(a.pos, tower.pos) - distanceSquared(b.pos, tower.pos),
+  );
   sim.tick();
   expect(near!.hp).toBe(stats.hp - tower.damage);
   expect(far!.hp).toBe(stats.hp);
@@ -171,4 +177,12 @@ it("одинаковые команды воспроизводят позици�
     expect(b.units).toEqual(a.units);
     expect(b.towers).toEqual(a.towers);
   }
+});
+
+it("двое широких своих бойцов не застревают плечом к плечу у моста", () => {
+  const sim = battle(grid);
+  sim.tick([spawn("player", 4), spawn("player", 3)]);
+  for (let i = 0; i < 80; i++) sim.tick();
+  // Оба перешли реку: позади моста (y > 1), а не стоят у входа на него.
+  for (const u of sim.units) expect(u.pos.y).toBeGreaterThan(1);
 });

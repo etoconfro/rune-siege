@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { Color } from "three";
-import { arenaFrame } from "./arenaView";
+import { Color, PerspectiveCamera, Vector3 } from "three";
+import { fitCamera } from "./arenaView";
 import { griffinPlaceholder } from "./models";
 
 it.each([
@@ -8,17 +8,34 @@ it.each([
   [375, 584],
 ])("поле и верхняя подпись помещаются при ширине %i", (width, height) => {
   // Размеры холста без верхней строки и руки карт.
-  const pitch = Math.PI / 4;
-  const edge = 16 * Math.sin(pitch);
-  const bar = 13 * Math.sin(pitch) + 5.05 * Math.cos(pitch);
-  const frame = arenaFrame(18, 32, pitch, bar, width, height);
-  const pixels = width / (frame.right - frame.left);
-  expect((frame.top - frame.bottom) * pixels).toBeCloseTo(height);
-  expect(frame.left).toBeLessThanOrEqual(-9);
-  expect(frame.right).toBeGreaterThanOrEqual(9);
-  expect((frame.top - bar) * pixels).toBeGreaterThanOrEqual(21.99);
-  expect((-edge - frame.bottom) * pixels).toBeGreaterThanOrEqual(4.99);
-  if (width === 375) expect(18 * pixels).toBeCloseTo(width);
+  const pitch = (56 * Math.PI) / 180;
+  const corners = [-1, 1].flatMap((x) => [-1, 1].map((z) => new Vector3(x * 9, 0, z * 16)));
+  const bar = new Vector3(0, 5.7, -13);
+  const view = fitCamera([...corners, bar], pitch, 34, width, height);
+  const camera = new PerspectiveCamera(34, width / height, 0.5, 300);
+  camera.position.copy(view.position);
+  camera.lookAt(view.target);
+  camera.updateMatrixWorld();
+  const px = (v: Vector3) => {
+    const p = v.clone().project(camera);
+    return { x: ((p.x + 1) * width) / 2, y: ((1 - p.y) * height) / 2 };
+  };
+  for (const c of corners) {
+    const p = px(c);
+    expect(p.x).toBeGreaterThanOrEqual(-0.5);
+    expect(p.x).toBeLessThanOrEqual(width + 0.5);
+    expect(p.y).toBeLessThanOrEqual(height - 4.9);
+  }
+  expect(px(bar).y).toBeGreaterThanOrEqual(21.9);
+  // Поле занимает кадр плотно: по ширине или по высоте не остаётся лишнего места.
+  const near = px(corners[1]!),
+    farLeft = px(corners[0]!),
+    nearRight = px(corners[3]!);
+  const fillsWidth = nearRight.x - near.x > width - 2;
+  const fillsHeight = near.y - px(bar).y > height - 22 - 5 - 2;
+  expect(fillsWidth || fillsHeight).toBe(true);
+  // Перспектива: ближний край поля шире дальнего.
+  expect(nearRight.x - near.x).toBeGreaterThan(px(corners[2]!).x - farLeft.x);
 });
 
 it("грифон сохраняет два цвета и общую геометрию без отдельных объектов для крыльев", () => {

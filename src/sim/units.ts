@@ -351,6 +351,14 @@ export class Simulation {
           const n = Math.sqrt(dx * dx + dy * dy);
           dx /= n;
           dy /= n;
+        } else if (a.side === b.side && Math.abs(dx) > 0.7) {
+          // Свои плечом к плечу (например, у моста): поставленный позже (больший id)
+          // уступает и встаёт позади, иначе двое широких бойцов застревают навсегда.
+          const forward = a.side === "player" ? 1 : -1;
+          dy -= forward * 0.8 * Math.abs(dx);
+          const n = Math.sqrt(dx * dx + dy * dy);
+          dx /= n;
+          dy /= n;
         }
         // За тик убираем половину перекрытия: расхождение плавное, без рывков.
         const push = (min - d) * 0.5;
