@@ -271,6 +271,7 @@ func _select(index: int, keep := false) -> void:
 	for v in _cards:
 		v.set_selected(v.index == index)
 	var me: PlayerCards = battle.sim.players[battle.local]
+	arena.placement.sim = battle.sim
 	arena.placement.select(me.hand[index] if index >= 0 else {}, battle.local)
 	if index >= 0:
 		_hint.text = "%s — коснитесь поля или перетащите карту" % me.hand[index]["name"]

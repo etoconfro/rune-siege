@@ -39,3 +39,8 @@
 
 - `godot/render/sculpt.gd` и `rat_model.gd` — оригинальные объёмные модели и движения крыс, крылья и попона грифона, новая геометрия голема. RUNE SIEGE, CC0.
 - У голема сохранены скелет и четыре анимации из `units/stone-golem.glb` (Quaternius, CC0). Тело грифона взято из собственной модели `units/griffin.glb` (RUNE SIEGE, CC0). Браузерная версия использует прежние модели.
+
+## Шрифт
+
+- **Rubik** (The Rubik Project Authors) — SIL Open Font License 1.1, Google Fonts.
+  Файл и лицензия: `godot/ui/fonts/Rubik.ttf`, `godot/ui/fonts/OFL.txt`.

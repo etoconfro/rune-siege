@@ -24,6 +24,7 @@ var placement := PlacementView.new()
 var _towers: Array = []
 var _bar_shader: Shader = preload("res://render/bar.gdshader")
 var _props: Node3D
+var _number_font: Font = preload("res://ui/fonts/rubik_black.tres")
 var _glow_texture: Texture2D = preload("res://art/fx-glow.png")
 
 
@@ -333,28 +334,26 @@ func _build_towers() -> void:
 		Toon.apply(ruins)
 		ruins.visible = false
 		root.add_child(ruins)
+		# Полоска здоровья с цифрами внутри: жирный мультяшный шрифт с толстой обводкой.
+		var bar := _make_bar(2.8 if king else 2.4, 0.64 if king else 0.6, SIDE_COLOR[side])
+		bar.position.y = 6.75 if king else 5.8
+		root.add_child(bar)
 		var label := Label3D.new()
+		label.font = _number_font
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.no_depth_test = true
 		label.font_size = 64
-		label.pixel_size = 0.0091
-		label.outline_size = 7
+		label.pixel_size = 0.0088 if king else 0.0084
+		label.outline_size = 18
 		label.modulate = Color.WHITE
-		label.outline_modulate = SIDE_COLOR[side].darkened(0.45)
-		label.position.y = 7.18 if king else 6.22
+		label.outline_modulate = SIDE_COLOR[side].darkened(0.62)
+		label.position.y = bar.position.y + 0.02
 		label.render_priority = 13
 		label.outline_render_priority = 12
 		root.add_child(label)
-		var plaque := _make_bar(1.94, 0.76, SIDE_COLOR[side])
-		plaque.set_instance_shader_parameter("plaque", true)
-		plaque.position = label.position
-		root.add_child(plaque)
-		var bar := _make_bar(2.35 if king else 2.05, 0.265, SIDE_COLOR[side])
-		bar.position.y = label.position.y - 1.0
-		root.add_child(bar)
 		_towers.append({
 			"root": root, "body": body, "model": model, "crystal": crystal, "king": king,
-			"ruins": ruins, "label": label, "plaque": plaque, "bar": bar, "fallen": false, "hit_at": -10.0, "shot_at": -10.0,
+			"ruins": ruins, "label": label, "bar": bar, "fallen": false, "hit_at": -10.0, "shot_at": -10.0,
 			"smolder": {}, "ratio": 1.0, "side": side, "width": area.size.x,
 		})
 	towers.free()
@@ -387,7 +386,8 @@ func _process(delta: float) -> void:
 		_camera.position += offset - _shake_offset
 		_shake_offset = offset
 	var now := _now()
-	for t in _towers:
+	for i in _towers.size():
+		var t: Dictionary = _towers[i]
 		if t["fallen"]:
 			continue
 		var body: Node3D = t["body"]
@@ -399,7 +399,7 @@ func _process(delta: float) -> void:
 		body.position = Vector3(sin(phase) * 0.06 * shake, 0, sin(phase * 1.3) * 0.05 * shake)
 		var kick := maxf(0.0, 1.0 - (now - t["shot_at"]) / 0.18)
 		body.scale = Vector3(1 + 0.025 * kick, 1 - 0.04 * kick, 1 + 0.025 * kick)
-		Toon.flash(t["model"], shake * 0.16)
+		Toon.flash(t["model"], maxf(shake * 0.16, placement.glow("tower_%d" % i)))
 		var crystal: Node3D = t["crystal"]
 		crystal.rotation.y = now / 0.7
 		crystal.position.y = _crystal_y(t["king"]) + sin(now / 0.52 + root.position.x) * 0.09
@@ -426,7 +426,6 @@ func reset_towers() -> void:
 		t["body"].visible = true
 		t["ruins"].visible = false
 		t["label"].visible = true
-		t["plaque"].visible = true
 		t["bar"].visible = true
 		t["fallen"] = false
 
@@ -447,7 +446,6 @@ func sync_towers(sim: Simulation) -> void:
 		view["body"].visible = up
 		view["ruins"].visible = not up
 		view["label"].visible = up
-		view["plaque"].visible = up
 		view["bar"].visible = up
 		view["label"].text = str(int(tower.hp))
 		view["bar"].set_instance_shader_parameter("fill", tower.hp / tower.max_hp)

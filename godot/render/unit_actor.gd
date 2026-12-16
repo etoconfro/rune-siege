@@ -38,6 +38,9 @@ var _heading := 0.0
 var _height := 1.0
 var _last_hp := -1.0
 var _flash := 0.0
+## Белая подсветка «сюда попадёт заклинание» (задаёт battle_view, 0 — нет).
+var target_glow := 0.0
+var _glowing := false
 
 
 ## Подготовить общие сетки до боя, чтобы первый призыв не задерживал кадр.
@@ -63,6 +66,13 @@ func preview(u: Fighter, offset: Vector3) -> void:
 		mesh.material_override = ghost
 
 
+## «Призрак» смотрит туда, куда боец пойдёт (dir — направление в мире).
+func face(dir: Vector3) -> void:
+	if dir.length_squared() > 1e-6:
+		_heading = atan2(dir.x, dir.z)
+		_model.rotation.y = _heading
+
+
 func setup(u: Fighter, preview_only := false) -> void:
 	id = u.id
 	card_id = u.card["id"]
@@ -86,8 +96,6 @@ func setup(u: Fighter, preview_only := false) -> void:
 		_spec = SPECS[card_id]
 		_model = _load_model(_spec["file"])
 		add_child(_model)
-		if card_id == "stone-golem":
-			Sculpt.new().dress_golem(_model.find_child("RuneGolem",true,false), SIDE_COLOR[side])
 		for name in HIDDEN:
 			var n := _model.find_child(name, true, false)
 			if n:
@@ -182,7 +190,10 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 	_last_hp = u.hp
 	if _flash > 0.0:
 		_flash = maxf(0.0, _flash - delta * 7.0)
-		Toon.flash(_model, _flash)
+		Toon.flash(_model, maxf(_flash, target_glow))
+	elif target_glow > 0.0 or _glowing:
+		Toon.flash(_model, target_glow)
+	_glowing = target_glow > 0.0
 	_bar.visible = u.hp < u.max_hp
 	# При взгляде сверху крылья на взмахе и голова наклонившегося голема
 	# выступают за обычный силуэт в разных направлениях.

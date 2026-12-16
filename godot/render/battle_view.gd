@@ -199,6 +199,7 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 		if not moving and _faces.has(u.id):
 			face = ArenaGrid.sim_to_world(_faces[u.id])
 		var speed := step.length() * SimCore.TICK_RATE
+		actor.target_glow = arena.placement.glow(u.id)
 		actor.sync(u, world, moving, face, delta, now - 1, alpha, speed)
 	for id in _actors.keys():
 		if not alive.has(id):
@@ -227,6 +228,7 @@ func _sync_buildings() -> void:
 			Fx.summon(self, node.position, SIDE_SHOT[b.side], 1.4)
 			sound.emit("spawn-rune-obelisk")
 		arena.set_bar(node, b.hp / b.max_hp)
+		Toon.flash(node, arena.placement.glow(b.id))
 	for id in _buildings.keys():
 		if not alive.has(id):
 			var n: Node3D = _buildings[id]

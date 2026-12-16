@@ -1,7 +1,10 @@
-## Где можно ставить выбранную карту: подсветка клеток, прицел и круг дальности.
+## Где можно ставить выбранную карту: своя территория, «призрак» бойца, круг дальности.
+## Для заклинания — белый круг и список целей (targets), которые подсвечивают арена и бойцы.
 ## Правила те же, что в браузере (src/render/arenaView.ts: placement, snap, setHovered).
 class_name PlacementView
 extends Node3D
+
+const GHOST_SPREAD := 1.6
 
 var _ghost: Node3D
 var _pointer: SimPos
@@ -17,6 +20,12 @@ var _allowed := {}
 var _revision := -1
 var _crowd := -1
 var _hover := Vector2i(-1, -1)
+var _territory := {}
+var _spot: SimPos
+## Бой, по которому ищутся цели заклинания (задаёт интерфейс перед select).
+var sim: Simulation
+## Кого заденет заклинание: id бойцов и зданий, "tower_<номер>" для башен.
+var targets := {}
 
 
 func _ready() -> void:
@@ -63,6 +72,8 @@ func select(card: Dictionary, side: String) -> void:
 	_texture.update(_image)
 	_aim.visible = false
 	_range.visible = false
+	_spot = null
+	targets.clear()
 
 
 func _refresh(grid: BattleGrid) -> void:
@@ -73,17 +84,23 @@ func _refresh(grid: BattleGrid) -> void:
 	_revision = grid.revision
 	_crowd = grid.crowd_revision
 	_allowed.clear()
+	_territory.clear()
+	var opened := grid.opened_lanes(_side)
 	for row in ArenaGrid.HEIGHT:
 		for col in ArenaGrid.WIDTH:
 			var c := Vector2i(col, row)
 			if grid.can_play(_card, ArenaGrid.cell_center(c), _side):
 				_allowed[c] = true
+			# Рисуем только территорию: свою половину и открытый проход за упавшей
+			# башней. Башни, здания и бойцы на ней не закрашиваются.
+			if grid.is_own_half(c, _side) or grid.is_bonus_zone(c, _side, opened):
+				_territory[c] = true
 	_paint()
 
 
 func _paint() -> void:
 	_image.fill(Color.BLACK)
-	for c in _allowed:
+	for c in _territory:
 		_image.set_pixel(c.x, ArenaGrid.HEIGHT - 1 - c.y, Color(1, 0, 0))
 	if _hover.x >= 0 and _card["type"] == "building":
 		var size := int(_card["building"]["size"])
@@ -124,6 +141,8 @@ func hover(grid: BattleGrid, p: SimPos) -> void:
 		_paint()
 	_aim.visible = false
 	_range.visible = false
+	_spot = spot
+	targets.clear()
 	if _ghost:
 		_ghost.visible = spot != null
 	if spot == null:
@@ -132,7 +151,8 @@ func hover(grid: BattleGrid, p: SimPos) -> void:
 	match _card["type"]:
 		"spell":
 			var r: float = _card["spell"]["radius"]
-			_show_range(world, r, Color("#ff7a2a"))
+			_show_range(world, r, Color(1, 1, 1, 0.95))
+			_find_targets()
 		"unit":
 			var s: float = 0.95 if _card["count"] > 1 else _card["unit"]["radius"] * 1.8
 			_aim.scale = Vector3.ONE * s
@@ -148,12 +168,56 @@ func hover(grid: BattleGrid, p: SimPos) -> void:
 					var offset := Vector3.ZERO
 					if _card["count"] > 1:
 						var shift: Array = Simulation.FORMATION[i % Simulation.FORMATION.size()]
-						offset = ArenaGrid.sim_to_world(SimPos.new(shift[0], shift[1]))
+						# В первом же тике бой расталкивает своих бойцов примерно в 1,6 раза
+						# шире строя: «призрак» сразу показывает, как они встанут.
+						offset = ArenaGrid.sim_to_world(SimPos.new(shift[0] * GHOST_SPREAD, shift[1] * GHOST_SPREAD))
 					actor.preview(f, offset)
 			_ghost.position = world
+			for actor in _ghost.get_children():
+				actor.face(_heading_goal(world + actor.position) - (world + actor.position))
 		"building":
 			var area := ArenaGrid.building_footprint(cell, int(_card["building"]["size"]))
 			_show_range(ArenaGrid.sim_to_world(ArenaGrid.rect_center(area)), _card["building"]["attackRadius"], Color("#4f8cff"))
+
+
+## Куда боец пойдёт сразу после постановки: со своей половины — к ближайшему мосту,
+## с чужой — прямо вперёд. Нужно, чтобы «призрак» стоял так же, как встанет боец.
+func _heading_goal(at: Vector3) -> Vector3:
+	var forward := -1.0 if _side == "player" else 1.0
+	if at.z * forward < -1.5:
+		return Vector3(5.0 if at.x >= 0 else -5.0, 0, 0)
+	return at + Vector3(0, 0, forward * 3.0)
+
+
+## Цели заклинания в круге: те же правила, что при взрыве в Simulation.
+func _find_targets() -> void:
+	targets.clear()
+	if sim == null or _spot == null or _card.is_empty() or _card["type"] != "spell":
+		return
+	var r: float = _card["spell"]["radius"]
+	for i in sim.towers.size():
+		var t: Fighter = sim.towers[i]
+		if t.side != _side and t.hp > 0 and t.in_radius(_spot, r):
+			targets["tower_%d" % i] = true
+	for u in sim.units:
+		if u.side != _side and u.hp > 0 and u.in_radius(_spot, r):
+			targets[u.id] = true
+	for b in sim.buildings:
+		if b.side != _side and b.hp > 0 and b.in_radius(_spot, r):
+			targets[b.id] = true
+
+
+## Бойцы ходят и под неподвижным пальцем — цели пересчитываем каждый кадр.
+func _process(_delta: float) -> void:
+	if _spot != null and not _card.is_empty() and _card["type"] == "spell":
+		_find_targets()
+
+
+## Пульс белой подсветки цели: 0 — не цель.
+func glow(key) -> float:
+	if not targets.has(key):
+		return 0.0
+	return 0.42 + 0.14 * sin(Time.get_ticks_msec() * 0.009)
 
 
 func _show_range(world: Vector3, r: float, tint: Color) -> void:
