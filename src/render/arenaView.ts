@@ -71,10 +71,8 @@ function hatchTexture() {
   return texture;
 }
 
-/** Наклон камеры от горизонта в градусах. Камера не вращается. */
-const CAMERA_PITCH_DEG = 56;
-/** Угол обзора по вертикали. Небольшая перспектива: ближнее крупнее, дальнее уходит вглубь. */
-const CAMERA_FOV_DEG = 34;
+/** Наклон камеры от горизонта в градусах. Камера ровная (без перспективы) и не вращается. */
+const CAMERA_PITCH_DEG = 60;
 /** Бойцы крупнее моделей по умолчанию, в одну меру с телами в cards.json (+12%). */
 const UNIT_SIZE = 1.12;
 
@@ -91,62 +89,43 @@ function towerBar(slot: TowerSlot) {
 const SIDE_GLOW: Record<Side, number> = { player: 0x6fd2ff, enemy: 0xff6a5a };
 
 /**
- * Кадр неподвижной перспективной камеры: самое близкое положение, при котором все точки
- * (углы поля и подписи башен) помещаются в холст с отступами в экранных пикселях.
+ * Кадр неподвижной ровной (ортографической) камеры: самый крупный масштаб, при котором
+ * все точки (углы поля и подписи башен) помещаются в холст с отступами в экранных пикселях.
  */
-export function fitCamera(
-  points: readonly THREE.Vector3[],
-  pitch: number,
-  fov: number,
-  w: number,
-  h: number,
-) {
+export function fitCamera(points: readonly THREE.Vector3[], pitch: number, w: number, h: number) {
   const label = 22,
     bottomPadding = 5;
-  const camera = new THREE.PerspectiveCamera(fov, w / h, 0.1, 400);
-  const top = 1 - (2 * label) / h,
-    bottom = -1 + (2 * bottomPadding) / h;
+  const dist = 60;
+  const camera = new THREE.OrthographicCamera();
+  camera.position.set(0, dist * Math.sin(pitch), dist * Math.cos(pitch));
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
   const p = new THREE.Vector3();
-  const target = new THREE.Vector3();
-  const place = (distance: number) => {
-    camera.position.set(0, distance * Math.sin(pitch), target.z + distance * Math.cos(pitch));
-    camera.lookAt(target);
-    camera.updateMatrixWorld();
-    let minX = Infinity,
-      maxX = -Infinity,
-      minY = Infinity,
-      maxY = -Infinity;
-    for (const point of points) {
-      p.copy(point).project(camera);
-      minX = Math.min(minX, p.x);
-      maxX = Math.max(maxX, p.x);
-      minY = Math.min(minY, p.y);
-      maxY = Math.max(maxY, p.y);
-    }
-    return { minX, maxX, minY, maxY };
-  };
-  /** Сдвигает точку взгляда по глубине, чтобы поле стояло по центру между отступами. */
-  const fit = (distance: number) => {
-    target.set(0, 0, 0);
-    let box = place(distance);
-    for (let i = 0; i < 24; i++) {
-      const error = (box.maxY + box.minY) / 2 - (top + bottom) / 2;
-      if (Math.abs(error) < 1e-5) break;
-      const halfHeight = distance * Math.tan(THREE.MathUtils.degToRad(fov) / 2);
-      target.z -= (error * halfHeight) / Math.sin(pitch);
-      box = place(distance);
-    }
-    return box.maxX <= 1 && box.minX >= -1 && box.maxY - box.minY <= top - bottom;
-  };
-  let near = 5,
-    far = 300;
-  for (let i = 0; i < 40; i++) {
-    const mid = (near + far) / 2;
-    if (fit(mid)) far = mid;
-    else near = mid;
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  for (const point of points) {
+    p.copy(point).applyMatrix4(camera.matrixWorldInverse);
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
   }
-  fit(far);
-  return { position: camera.position.clone(), target: target.clone() };
+  const room = Math.max(1, h - label - bottomPadding);
+  const scale = Math.min(w / (maxX - minX), room / (maxY - minY));
+  const spare = (room - (maxY - minY) * scale) / 2;
+  const top = maxY + (label + spare) / scale;
+  const cx = (minX + maxX) / 2;
+  return {
+    position: camera.position.clone(),
+    frame: {
+      left: cx - w / (2 * scale),
+      right: cx + w / (2 * scale),
+      top,
+      bottom: top - h / scale,
+    },
+  };
 }
 
 interface Delayed {
@@ -225,7 +204,7 @@ export interface CellPick {
 export class ArenaView {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene = new THREE.Scene();
-  private readonly camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, 0.5, 300);
+  private readonly camera = new THREE.OrthographicCamera();
   private readonly placementOverlay: THREE.InstancedMesh;
   private readonly terrain: Terrain;
   private readonly butterflies: Butterflies;
@@ -1445,10 +1424,12 @@ export class ArenaView {
     const corners = [-1, 1].flatMap((x) =>
       [-1, 1].map((z) => new THREE.Vector3(x * hw, 0, z * hh)),
     );
-    const view = fitCamera([...corners, ...this.framePoints], pitch, CAMERA_FOV_DEG, w, h);
-    this.camera.aspect = w / h;
+    const view = fitCamera([...corners, ...this.framePoints], pitch, w, h);
+    Object.assign(this.camera, view.frame);
+    this.camera.near = 0.1;
+    this.camera.far = 200;
     this.camera.position.copy(view.position);
-    this.camera.lookAt(view.target);
+    this.camera.lookAt(0, 0, 0);
     this.cameraBase.copy(this.camera.position);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();

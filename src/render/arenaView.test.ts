@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { Color, PerspectiveCamera, Vector3 } from "three";
+import { Color, OrthographicCamera, Vector3 } from "three";
 import { fitCamera } from "./arenaView";
 import { griffinPlaceholder } from "./models";
 
@@ -8,13 +8,15 @@ it.each([
   [375, 584],
 ])("поле и верхняя подпись помещаются при ширине %i", (width, height) => {
   // Размеры холста без верхней строки и руки карт.
-  const pitch = (56 * Math.PI) / 180;
+  const pitch = (60 * Math.PI) / 180;
   const corners = [-1, 1].flatMap((x) => [-1, 1].map((z) => new Vector3(x * 9, 0, z * 16)));
   const bar = new Vector3(0, 5.7, -13);
-  const view = fitCamera([...corners, bar], pitch, 34, width, height);
-  const camera = new PerspectiveCamera(34, width / height, 0.5, 300);
+  const view = fitCamera([...corners, bar], pitch, width, height);
+  const camera = new OrthographicCamera();
+  Object.assign(camera, view.frame);
   camera.position.copy(view.position);
-  camera.lookAt(view.target);
+  camera.lookAt(0, 0, 0);
+  camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   const px = (v: Vector3) => {
     const p = v.clone().project(camera);
@@ -27,15 +29,13 @@ it.each([
     expect(p.y).toBeLessThanOrEqual(height - 4.9);
   }
   expect(px(bar).y).toBeGreaterThanOrEqual(21.9);
-  // Поле занимает кадр плотно: по ширине или по высоте не остаётся лишнего места.
-  const near = px(corners[1]!),
-    farLeft = px(corners[0]!),
-    nearRight = px(corners[3]!);
-  const fillsWidth = nearRight.x - near.x > width - 2;
-  const fillsHeight = near.y - px(bar).y > height - 22 - 5 - 2;
-  expect(fillsWidth || fillsHeight).toBe(true);
-  // Перспектива: ближний край поля шире дальнего.
-  expect(nearRight.x - near.x).toBeGreaterThan(px(corners[2]!).x - farLeft.x);
+  // Ровная камера: ближний и дальний края поля одной ширины.
+  const farWidth = px(corners[2]!).x - px(corners[0]!).x;
+  const nearWidth = px(corners[3]!).x - px(corners[1]!).x;
+  expect(nearWidth).toBeCloseTo(farWidth);
+  // Поле занимает кадр плотно: упирается в края по ширине или по высоте.
+  const fillsHeight = px(corners[1]!).y - px(bar).y > height - 22 - 5 - 1;
+  expect(nearWidth > width - 1 || fillsHeight).toBe(true);
 });
 
 it("грифон сохраняет два цвета и общую геометрию без отдельных объектов для крыльев", () => {
