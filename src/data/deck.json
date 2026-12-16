@@ -9,8 +9,9 @@
     "stone-golem",
     "rat-pack",
     "griffin",
+    "fire-mage",
     "rune-obelisk",
     "fire-rune"
   ],
-  "repeat": "seeded"
+  "repeat": "none"
 }

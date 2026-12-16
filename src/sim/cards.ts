@@ -50,11 +50,13 @@ export const cards = data.map((c): Card => {
   throw new Error("Некорректная карта: " + id);
 });
 
-// Одинаковый восьмой слот для обеих сторон, разный порядок после тасовки.
+// Колода из 8 карт, одинаковая для обеих сторон, разный порядок после тасовки.
+// repeat: "none" — карт уже восемь; "seeded" — случайный повтор; id — повтор этой карты.
 export function matchDeck(random: SeededRandom) {
-  const ids = rules.cards;
-  const extra = rules.repeat === "seeded" ? ids[random.int(ids.length)]! : rules.repeat;
-  return [...ids, extra].map((id) => {
+  const ids: string[] = [...rules.cards];
+  if (rules.repeat === "seeded") ids.push(ids[random.int(ids.length)]!);
+  else if (rules.repeat !== "none") ids.push(rules.repeat);
+  return ids.map((id) => {
     const card = cards.find((c) => c.id === id);
     if (!card) throw new Error("Нет карты " + id);
     return card;

@@ -179,6 +179,7 @@ export type CombatEvent =
   | { type: "blast"; target: Unit; center: SimPos; pos: SimPos }
   | { type: "shot"; shot: Projectile }
   | { type: "impact"; shot: Projectile; lethal: boolean }
+  | { type: "splash"; shot: Projectile; target: Combatant; lethal: boolean }
   | { type: "melee"; source: Unit; target: Combatant; lethal: boolean };
 
 export class Simulation {
@@ -473,9 +474,37 @@ export class Simulation {
       }
       this.damage(shot.target, shot.damage);
       this.events.push({ type: "impact", shot, lethal: !shot.target.hp });
+      if (shot.source.splashRadius !== undefined) this.splash(shot, shot.source.splashRadius);
       if (this.match.result) break;
     }
     this.flights.length = live;
+  }
+
+  /** Огненный шар задевает врагов рядом с целью: бойцов и здания, но не башни. */
+  private splash(shot: Projectile, radius: number) {
+    const { source, target } = shot;
+    const hit = (other: Combatant) => {
+      this.damage(other, shot.damage);
+      this.events.push({ type: "splash", shot, target: other, lethal: !other.hp });
+    };
+    for (const unit of this.active)
+      if (
+        unit !== target &&
+        unit.hp &&
+        unit.side !== source.side &&
+        canHit(source, unit.movement) &&
+        inRadius(target.pos, radius, unit)
+      )
+        hit(unit);
+    for (const b of this.placed)
+      if (
+        b !== target &&
+        b.hp &&
+        b.side !== source.side &&
+        canHit(source, "ground") &&
+        inRadius(target.pos, radius, b)
+      )
+        hit(b);
   }
 
   private endOfTick() {

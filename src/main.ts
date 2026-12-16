@@ -178,6 +178,7 @@ try {
     griffin: "griffin",
     crossbowman: "crossbow",
     "rune-obelisk": "orb",
+    "fire-mage": "orb",
   };
   // Сыгранная противником карта выезжает вверху экрана, под шапкой, и не закрывает бой.
   const enemyPlays = document.getElementById("enemy-plays")!;
@@ -266,6 +267,7 @@ try {
     "rat-pack": "spawn-rats",
     griffin: "spawn-griffin",
     "rune-obelisk": "spawn-obelisk",
+    "fire-mage": "spawn-obelisk",
   };
   view.onEvent = (event) => {
     switch (event.type) {

@@ -102,6 +102,28 @@
     }
   },
   {
+    "id": "fire-mage",
+    "name": "Огненный маг",
+    "cost": 5,
+    "type": "unit",
+    "target": "any",
+    "count": 1,
+    "unit": {
+      "hp": 500,
+      "speed": 1,
+      "damage": 115,
+      "attackRadius": 4.5,
+      "projectileSpeed": 14,
+      "splashRadius": 2,
+      "aggroRadius": 6,
+      "cooldownTicks": 32,
+      "radius": 0.65,
+      "movement": "ground",
+      "attacks": "both",
+      "deploySeconds": 1
+    }
+  },
+  {
     "id": "rune-obelisk",
     "name": "Рунный обелиск",
     "cost": 4,

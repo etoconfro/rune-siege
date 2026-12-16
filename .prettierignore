@@ -1,3 +1,9 @@
 dist
 pnpm-lock.yaml
 public/models/**/*.gltf
+godot/build/
+godot/.godot/
+godot/data/
+godot/assets/
+godot/tests/replays/
+godot/art/

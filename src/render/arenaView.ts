@@ -1096,6 +1096,9 @@ export class ArenaView {
           target.card.id,
           this.fx.calm,
         );
+      } else if (event.type === "splash") {
+        // Соседи цели под огненным шаром мага: урон видно по полоске и вспышке бойца.
+        continue;
       } else if (event.type === "melee") {
         this.aims.set(event.source.id, event);
         this.meleeTargets.add(event.target.id);
@@ -1132,8 +1135,9 @@ export class ArenaView {
           : source.card.id;
     const wind = id === "griffin";
     const obelisk = id === "rune-obelisk";
-    const kind = id === "crossbowman" ? "bolt" : wind ? "wind" : obelisk ? "orb" : "rune";
-    const color = wind ? 0x00dfcf : obelisk ? 0xffb52e : SIDE_SHOT[source.side];
+    const mage = id === "fire-mage";
+    const kind = id === "crossbowman" ? "bolt" : wind ? "wind" : obelisk || mage ? "orb" : "rune";
+    const color = wind ? 0x00dfcf : obelisk ? 0xffb52e : mage ? 0xff7a1a : SIDE_SHOT[source.side];
     const height =
       "slot" in source ? crystalY(source.slot.kind === "king") : obelisk ? 2.7 : wind ? 3.15 : 1.5;
     const origin = new THREE.Vector3().copy(simToWorld(from, height));
@@ -1148,7 +1152,7 @@ export class ArenaView {
     if (wind) this.fx.gust(to, facing(from, target.pos, 0), now);
     else if (kind === "bolt") this.fx.splinters(to, origin);
     else {
-      this.fx.shockwave(to, obelisk ? 2 : 1.44, now, color);
+      this.fx.shockwave(to, obelisk ? 2 : mage ? 3 : 1.44, now, color);
       this.fx.sparks(to, color, 7, 4.5);
     }
     this.strike(
