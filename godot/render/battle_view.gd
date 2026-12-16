@@ -1,6 +1,12 @@
-## Показ боя: бойцы, здания, снаряды, руны, разрушения. Только читает Simulation.
-## Сейчас бой ведут два бота; рука игрока появится в G3.
+## Бой: ведёт симуляцию 20 тиков в секунду и показывает её (бойцы, здания, снаряды, руны).
+## Игрок — синие (снизу), бот — красные. RS_WATCH=1 — бот против бота (для проверки).
+## Ходы игрока приходят из ui/hud.gd через play_card().
 extends Node3D
+
+signal sound(name: String)
+signal enemy_played(card_id: String)
+signal tower_fallen(side: String, world: Vector3)
+signal match_started
 
 const SIDE_SHOT := {"player": Color("#4f8cff"), "enemy": Color("#ff5a3c")}
 const GOLD := Color("#ffc93a")
@@ -9,6 +15,9 @@ const WIND := Color("#3fe0c8")
 var sim: Simulation
 var bots: Array
 var arena: Node
+var local := "player"
+var watch := OS.get_environment("RS_WATCH") != ""
+var _pending: Array = []
 
 var _accum := 0.0
 var _seed := 0
@@ -19,17 +28,14 @@ var _faces := {}
 var _shots := {}
 var _spells := {}
 var _buildings := {}
-var _label: Label
-var _end_pause := 0.0
 
 
 func _ready() -> void:
 	arena = get_parent().get_node("Arena")
-	_label = get_node_or_null("../UI/Title")
-	_restart()
+	restart()
 
 
-func _restart() -> void:
+func restart() -> void:
 	for group in [_actors, _shots, _spells, _buildings]:
 		for n in group.values():
 			n.queue_free()
@@ -37,20 +43,33 @@ func _restart() -> void:
 	for a in _dying:
 		a.queue_free()
 	_dying.clear()
-	_seed += 1
-	sim = Simulation.new(_seed)
-	bots = [Bot.new("player", _seed), Bot.new("enemy", _seed + 1)]
-	arena.reset_towers()
+	_pending.clear()
+	_accum = 0.0
 	# Для проверки: RS_SEED=номер матча, RS_SKIP=сколько тиков промотать сразу.
-	if _seed == 1 and OS.get_environment("RS_SEED") != "":
+	var first := _seed_first()
+	if first and OS.get_environment("RS_SEED") != "":
 		_seed = OS.get_environment("RS_SEED").to_int()
-		sim = Simulation.new(_seed)
+	else:
+		_seed = randi() & 0x7FFFFFFF
+	sim = Simulation.new(_seed)
+	bots = [Bot.new("enemy", _seed)]
+	if watch:
 		bots = [Bot.new("player", _seed), Bot.new("enemy", _seed + 1)]
-	for i in OS.get_environment("RS_SKIP").to_int() if _seed_first() else 0:
+	arena.reset_towers()
+	for i in OS.get_environment("RS_SKIP").to_int() if first else 0:
 		var batch := []
 		for bot in bots:
 			batch.append_array(bot.decide(sim))
 		sim.tick(batch)
+	match_started.emit()
+
+
+## Ход игрока: карта из руки в точку симуляции. Выполнится на ближайшем тике.
+func play_card(hand_index: int, pos: SimPos) -> void:
+	if sim.match_state.result != "":
+		return
+	_pending.append({"tick": sim.tick_number(), "side": local, "hand_index": hand_index, "pos": pos})
+	sound.emit("place")
 
 
 var _started := false
@@ -64,12 +83,8 @@ func _seed_first() -> bool:
 
 func _physics_process(delta: float) -> void:
 	if sim.match_state.result != "":
-		_end_pause += delta
-		if _end_pause > 3.0:
-			_end_pause = 0.0
-			_restart()
 		return
-	_accum += delta
+	_accum += minf(delta, 0.25)
 	var step := 1.0 / SimCore.TICK_RATE
 	while _accum >= step and sim.match_state.result == "":
 		_accum -= step
@@ -77,8 +92,18 @@ func _physics_process(delta: float) -> void:
 		for u in sim.units:
 			_prev[u.id] = u.pos
 		var batch := []
+		for c in _pending:
+			c["tick"] = sim.tick_number()
+		batch.append_array(_pending)
+		_pending.clear()
 		for bot in bots:
-			batch.append_array(bot.decide(sim))
+			var cmds: Array = bot.decide(sim)
+			if bot.side != local:
+				for c in cmds:
+					var hand: Array = sim.players[bot.side].hand
+					if c["hand_index"] < hand.size() and sim.players[bot.side].mana >= hand[c["hand_index"]]["cost"]:
+						enemy_played.emit(hand[c["hand_index"]]["id"])
+			batch.append_array(cmds)
 		var spells_before := {}
 		for s in sim.spells:
 			spells_before[s["id"]] = s
@@ -93,9 +118,15 @@ func _on_events(spells_before: Dictionary) -> void:
 				var src: Fighter = e["shot"]["source"] if e["type"] == "shot" else e["source"]
 				var tgt: Fighter = e["shot"]["target"] if e["type"] == "shot" else e["target"]
 				_faces[src.id] = tgt.pos
+				if src.kind == "unit":
+					sound.emit("attack-" + src.card["id"])
+				elif src.kind == "building":
+					sound.emit("attack-rune-obelisk")
 			"impact":
 				var shot: Dictionary = e["shot"]
 				Fx.burst(self, _target_point(shot["target"]), _shot_color(shot), 10, 0.25)
+				if shot["source"].kind != "tower":
+					sound.emit("impact")
 			"blast":
 				pass
 	var still := {}
@@ -105,6 +136,7 @@ func _on_events(spells_before: Dictionary) -> void:
 		if not still.has(id):
 			var s: Dictionary = spells_before[id]
 			Fx.explosion(self, ArenaGrid.sim_to_world(s["pos"]), float(s["effect"]["radius"]))
+			sound.emit("explosion")
 
 
 func _process(delta: float) -> void:
@@ -115,12 +147,6 @@ func _process(delta: float) -> void:
 	_sync_shots(alpha, now)
 	_sync_spells(alpha, now)
 	arena.sync_towers(sim)
-	if _label:
-		var c := sim.match_state.crowns
-		var r := sim.match_state.result
-		var tail := "" if r == "" else ("  ·  ничья" if r == "draw" else ("  ·  победа синих" if r == "player" else "  ·  победа красных"))
-		var t := sim.match_state.seconds_left()
-		_label.text = "Синие %d : %d красные  ·  %d:%02d%s" % [c["player"], c["enemy"], t / 60, t % 60, tail]
 
 
 func _sync_units(alpha: float, delta: float, now: int) -> void:
@@ -134,6 +160,8 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 			actor.setup(u)
 			_actors[u.id] = actor
 			Fx.burst(self, ArenaGrid.sim_to_world(u.pos, 0.2), SIDE_SHOT[u.side].lightened(0.4), 12, 0.5)
+			if u.member == 0:
+				sound.emit("spawn-" + u.card["id"])
 		var from: SimPos = _prev.get(u.id, u.pos)
 		var p := SimPos.new(lerpf(from.x, u.pos.x, alpha), lerpf(from.y, u.pos.y, alpha))
 		var world := ArenaGrid.sim_to_world(p)
@@ -149,6 +177,7 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 			_faces.erase(id)
 			a.die()
 			_dying.append(a)
+			sound.emit("death")
 	for a in _dying.duplicate():
 		if a.update_death(delta):
 			_dying.erase(a)
@@ -165,11 +194,13 @@ func _sync_buildings() -> void:
 			add_child(node)
 			_buildings[b.id] = node
 			Fx.burst(self, node.position + Vector3(0, 0.3, 0), SIDE_SHOT[b.side].lightened(0.4), 16, 0.8)
+			sound.emit("spawn-rune-obelisk")
 		arena.set_bar(node, b.hp / b.max_hp)
 	for id in _buildings.keys():
 		if not alive.has(id):
 			var n: Node3D = _buildings[id]
 			Fx.dust(self, n.position, 1.2)
+			sound.emit("building")
 			n.queue_free()
 			_buildings.erase(id)
 
@@ -244,6 +275,7 @@ func _sync_spells(alpha: float, now: int) -> void:
 			node.set_meta("start", now)
 			add_child(node)
 			_spells[s["id"]] = node
+			sound.emit("whistle")
 		var total := float(s["detonate_at"] - int(node.get_meta("start")))
 		var t := clampf((now + alpha - int(node.get_meta("start"))) / maxf(1.0, total), 0.0, 1.0)
 		Fx.update_rune(node, t)

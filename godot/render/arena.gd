@@ -7,6 +7,10 @@ const MODELS := "res://assets/models/"
 const SIDE_COLOR := {"player": Color("#3f7dff"), "enemy": Color("#ff4b3a")}
 
 var _camera: Camera3D
+## Сколько пикселей экрана сверху и снизу занимает интерфейс: поле вписываем между ними.
+var inset_top := 0.0
+var inset_bottom := 0.0
+var placement := PlacementView.new()
 var _towers: Array = []
 var _bar_shader: Shader = preload("res://render/bar.gdshader")
 var _ruins_scene: PackedScene
@@ -21,6 +25,7 @@ func _ready() -> void:
 	_build_bridges()
 	_build_decor()
 	_build_towers()
+	add_child(placement)
 	_camera = Camera3D.new()
 	_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
 	_camera.rotation_degrees = Vector3(-TILT_DEG, 0, 0)
@@ -31,14 +36,50 @@ func _ready() -> void:
 	_fit_camera()
 
 
-## Кадр под экран: поле целиком по ширине и высоте с небольшим запасом (как fitCamera).
+## Кадр под экран: поле целиком между шапкой и рукой карт, с небольшим запасом
+## (как fitCamera в браузере). Ортографическая камера: size — видимая высота мира.
 func _fit_camera() -> void:
 	var size := get_viewport().get_visible_rect().size
+	var free: float = maxf(0.3, 1.0 - (inset_top + inset_bottom) / maxf(size.y, 1.0))
 	var aspect: float = size.x / maxf(size.y, 1.0)
-	var need_h: float = ArenaGrid.HEIGHT * sin(deg_to_rad(TILT_DEG)) + 6.5 * cos(deg_to_rad(TILT_DEG)) + 1.0
-	var need_w: float = ArenaGrid.WIDTH + 0.8
+	var need_h: float = ArenaGrid.HEIGHT * sin(deg_to_rad(TILT_DEG)) + 2.2
+	var need_w: float = ArenaGrid.WIDTH + 0.6
 	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
-	_camera.size = maxf(need_h, need_w / aspect)
+	_camera.size = maxf(need_h / free, need_w / aspect)
+	# Сдвигаем кадр так, чтобы центр поля пришёлся на середину свободной полосы.
+	var shift := (inset_bottom - inset_top) / maxf(size.y, 1.0) / 2.0
+	_camera.v_offset = -shift * _camera.size + 0.55
+
+
+func set_insets(top: float, bottom: float) -> void:
+	inset_top = top
+	inset_bottom = bottom
+	if _camera:
+		_fit_camera()
+
+
+## Точка экрана → точка симуляции на земле. clamp — прижать к краю поля.
+## null — луч не попал в землю или (без clamp) мимо поля.
+func screen_to_sim(screen: Vector2, clamp := false) -> SimPos:
+	var origin := _camera.project_ray_origin(screen)
+	var dir := _camera.project_ray_normal(screen)
+	if absf(dir.y) < 1e-6:
+		return null
+	var t := -origin.y / dir.y
+	var hit := origin + dir * t
+	var hx := ArenaGrid.WIDTH / 2.0 - 0.01
+	var hz := ArenaGrid.HEIGHT / 2.0 - 0.01
+	if clamp:
+		hit.x = clampf(hit.x, -hx, hx)
+		hit.z = clampf(hit.z, -hz, hz)
+	elif absf(hit.x) > hx + 0.01 or absf(hit.z) > hz + 0.01:
+		return null
+	return SimPos.new(hit.x, -hit.z)
+
+
+## Точка мира → экран (для короны, летящей к счёту).
+func world_to_screen(world: Vector3) -> Vector2:
+	return _camera.unproject_position(world)
 
 
 func _build_light() -> void:
@@ -203,7 +244,10 @@ func sync_towers(sim: Simulation) -> void:
 		var up := tower.hp > 0
 		if not up and not view["fallen"]:
 			view["fallen"] = true
-			Fx.dust(get_parent().get_node("Battle"), view["root"].position, 2.0)
+			var battle := get_parent().get_node("Battle")
+			Fx.dust(battle, view["root"].position, 2.0)
+			battle.sound.emit("tower")
+			battle.tower_fallen.emit(tower.side, view["root"].position)
 		view["model"].visible = up
 		view["ruins"].visible = not up
 		view["label"].visible = up
