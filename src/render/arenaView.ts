@@ -4,11 +4,11 @@ import { landscape } from "./scenery";
 import { Butterflies } from "./ambient";
 import { buildTerrain, type Terrain } from "./terrain";
 import { facing, targetPosition } from "./facing";
-import { DROP_MS, SWINGS, knockback, landing, lunge, turn, type Swing } from "./motion";
+import { DROP_MS, SWINGS, Glide, Recoil, landing, lunge, turn, type Swing } from "./motion";
 import { nearestAllowed, type GroundPoint } from "./placement";
 import { Effects } from "./effects";
 import { TICK_RATE } from "../sim/core";
-import { nearestEnemy } from "../sim/combat";
+import { Contacts, type Aim } from "./contacts";
 import type { BattleGrid } from "../sim/navigation";
 import type { Tower } from "../sim/combat";
 import type { Card } from "../sim/cards";
@@ -28,7 +28,6 @@ import {
   simToWorld,
   worldToCell,
   type GridPos,
-  type SimPos,
   type Side,
 } from "../shared/grid";
 
@@ -42,12 +41,6 @@ export type ViewEvent =
   | { type: "building-destroyed"; pos: THREE.Vector3 }
   | { type: "fireball"; side: Side; pos: THREE.Vector3 }
   | { type: "explosion"; pos: THREE.Vector3 };
-
-/** Цель удара, запомненная до шага симуляции: после удара она может исчезнуть. */
-interface Aim {
-  pos: SimPos;
-  height: number;
-}
 
 const easeOutBack = (t: number) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
 
@@ -116,6 +109,11 @@ export function arenaFrame(
   };
 }
 
+interface Delayed {
+  at: number;
+  run?: () => void;
+}
+
 type Flashy = THREE.Material & { emissive: THREE.Color };
 
 /**
@@ -160,9 +158,11 @@ interface Pawn {
   yaw: number;
   swing?: Swing;
   swingAt: number;
-  knockX: number;
-  knockZ: number;
-  knockAt: number;
+  glide: Glide;
+  recoil: Recoil;
+  contactBy: number;
+  foot: number;
+  unit: Readonly<Unit>;
   /** До этого момента анимация почти стоит: «замирание» в момент удара. */
   stopUntil: number;
   lean: number;
@@ -212,9 +212,9 @@ export class ArenaView {
     this.renderer.toneMappingExposure = 1.05;
     this.scene.background = new THREE.Color(0x2f5a2c);
 
-    this.scene.add(new THREE.HemisphereLight(0xeaf4ff, 0x6b8a4e, 1.7));
-    const sun = new THREE.DirectionalLight(0xffe2b0, 2.5);
-    sun.position.set(-10, 24, 8);
+    this.scene.add(new THREE.HemisphereLight(0xdceeff, 0x779354, 1.48));
+    const sun = new THREE.DirectionalLight(0xffe5bd, 2.85);
+    sun.position.set(-13, 24, 9);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     sun.castShadow = true;
@@ -466,8 +466,8 @@ export class ArenaView {
   onEvent?: (event: ViewEvent) => void;
   private tick = 0;
   private readonly cameraBase = new THREE.Vector3();
-  private readonly watched = new Map<object, Watch>();
-  private readonly shots = new Map<object, Aim>();
+  private readonly watched = new Map<number, Watch>();
+  private readonly contacts = new Contacts();
   private readonly buildingBorn = new Map<number, number>();
   private lastFrame = performance.now();
   private readonly cube = new THREE.BoxGeometry();
@@ -490,57 +490,48 @@ export class ArenaView {
       depthTest: false,
     }),
   );
-  private readonly disk = new THREE.CircleGeometry(1, 48);
+  private readonly markerPool: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>[] = [];
   private readonly markers = new Map<
     number,
-    { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>; start?: number }
+    { mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>; side: Side }
   >();
 
-  private effects(spells: readonly Spell[]) {
+  private effects(spells: readonly Spell[], now: number) {
     for (const spell of spells) {
       if (this.markers.has(spell.id)) continue;
-      const mesh = new THREE.Mesh(
-        this.ring,
-        new THREE.MeshBasicMaterial({ color: 0xff5b12, transparent: true, depthTest: false }),
-      );
+      const mesh =
+        this.markerPool.pop() ??
+        new THREE.Mesh(
+          this.ring,
+          new THREE.MeshBasicMaterial({ color: 0xff5b12, transparent: true, depthWrite: false }),
+        );
       const w = simToWorld(spell.pos);
       mesh.position.set(w.x, 0.04, w.z);
       mesh.rotation.x = -Math.PI / 2;
       mesh.scale.setScalar(spell.effect.radius);
       mesh.renderOrder = 3;
       this.scene.add(mesh);
-      this.markers.set(spell.id, { mesh });
+      this.markers.set(spell.id, { mesh, side: spell.side });
       const target = new THREE.Vector3(w.x, 0, w.z);
-      this.fx.fireball(
-        target,
-        performance.now(),
-        ((spell.detonateAt - this.tick) / TICK_RATE) * 1000,
-      );
+      this.fx.fireball(target, now, ((spell.detonateAt - this.tick - 1) / TICK_RATE) * 1000);
       this.onEvent?.({ type: "fireball", side: spell.side, pos: target });
     }
-    const now = performance.now();
     for (const [id, marker] of this.markers) {
       if (spells.some((s) => s.id === id)) {
         // Метка цели пульсирует, пока летит огненный шар.
-        marker.mesh.material.opacity = 0.55 + 0.35 * Math.sin(now / 70);
+        marker.mesh.material.opacity = this.fx.calm ? 0.65 : 0.55 + 0.35 * Math.sin(now / 70);
         continue;
       }
       const { mesh } = marker;
-      if (marker.start === undefined) {
-        const pos = new THREE.Vector3(mesh.position.x, 0, mesh.position.z);
-        this.fx.explosion(pos, mesh.scale.x, now, 0.3);
-        this.fx.scorch(pos, mesh.scale.x, now);
-        this.onEvent?.({ type: "explosion", pos });
-      }
-      marker.start ??= now;
-      mesh.geometry = this.disk;
-      mesh.material.color.setHex(0xffcf59);
-      mesh.material.opacity = Math.max(0, 1 - (now - marker.start) / 280);
-      if (!mesh.material.opacity) {
-        this.scene.remove(mesh);
-        mesh.material.dispose();
-        this.markers.delete(id);
-      }
+      const pos = mesh.position;
+      const radius = mesh.scale.x;
+      this.fx.explosion(pos, radius, now, 0.3);
+      this.fx.scorch(pos, radius, now);
+      this.wave(pos, radius, marker.side, now, true);
+      this.onEvent?.({ type: "explosion", pos });
+      mesh.removeFromParent();
+      this.markerPool.push(mesh);
+      this.markers.delete(id);
     }
   }
 
@@ -557,8 +548,9 @@ export class ArenaView {
       window.devicePixelRatio !== this.size.dpr
     )
       this.resize();
-    this.effects(spells);
     const now = performance.now();
+    this.contacts.collect();
+    this.effects(spells, now);
     this.adapt(now);
     this.terrain.update(now / 1000);
     this.flagTime.value = now / 1000;
@@ -567,7 +559,8 @@ export class ArenaView {
     const delta = (now - this.lastFrame) / 1000;
     this.lastFrame = now;
     if (this.ghost?.root.visible) for (const a of this.ghost.actors) a.update(delta, false, 0);
-    this.indicators.begin(units.length, towers.length + buildings.length);
+    this.indicators.begin(units.length + this.pawns.size, towers.length + buildings.length);
+    let collapsed = false;
     for (const [id, mesh] of this.obelisks) {
       if (!buildings.some((b) => b.id === id)) {
         this.fx.puff(mesh.position.clone().setY(0.6), 12, 0x9aa0ab);
@@ -576,6 +569,8 @@ export class ArenaView {
         mesh.removeFromParent();
         this.obelisks.delete(id);
         this.buildingBorn.delete(id);
+        this.watched.delete(id);
+        this.lags.delete(id);
       }
     }
     for (const b of buildings) {
@@ -600,9 +595,9 @@ export class ArenaView {
       const t = Math.min(1, (now - this.buildingBorn.get(b.id)!) / 280);
       mesh.position.y = (1 - t) * 2.5;
       const top = mesh.position.clone().setY(2.7);
-      this.watch(b, b.hp, b.readyAt, top, b.side, "rune-obelisk", now);
-      const hit = this.watched.get(b)!;
-      const shake = Math.max(0, 1 - (now - hit.hitAt) / 140);
+      this.watch(b, top, b.side, "rune-obelisk", now);
+      const hit = this.watched.get(b.id)!;
+      const shake = this.fx.calm ? 0 : Math.max(0, 1 - (now - hit.hitAt) / 140);
       mesh.scale.set(1 + 0.06 * shake, 1 - 0.08 * shake, 1 + 0.06 * shake);
       this.indicators.health(
         mesh.position,
@@ -610,7 +605,7 @@ export class ArenaView {
         3.5,
         2,
         b.side,
-        this.trail(b, b.hp / b.maxHp, hit.hitAt, now, delta),
+        this.trail(b.id, b.hp / b.maxHp, hit.hitAt, now, delta),
       );
     }
     for (const tower of towers) {
@@ -623,17 +618,14 @@ export class ArenaView {
         const kind = slot.kind === "king" ? "king" : "tower";
         const king = slot.kind === "king";
         const top = root.position.clone().setY(crystalY(king));
-        this.watch(tower, tower.hp, tower.readyAt, top, tower.side, kind, now);
-        const hit = this.watched.get(tower)!;
-        const shake = Math.max(0, 1 - (now - hit.hitAt) / 140);
+        this.watch(tower, top, tower.side, kind, now);
+        const hit = this.watched.get(tower.id)!;
+        const shake = this.fx.calm ? 0 : Math.max(0, 1 - (now - hit.hitAt) / 140);
         const body = root.children[0];
-        body?.position.set(
-          (Math.random() - 0.5) * 0.12 * shake,
-          0,
-          (Math.random() - 0.5) * 0.12 * shake,
-        );
+        const phase = (now - hit.hitAt) * 0.09;
+        body?.position.set(Math.sin(phase) * 0.06 * shake, 0, Math.sin(phase * 1.3) * 0.05 * shake);
         // Отдача при выстреле: башня коротко «приседает» и распрямляется.
-        const kick = Math.max(0, 1 - (now - hit.shotAt) / 180);
+        const kick = this.fx.calm ? 0 : Math.max(0, 1 - (now - hit.shotAt) / 180);
         body?.scale.set(1 + 0.025 * kick, 1 - 0.04 * kick, 1 + 0.025 * kick);
         // Кристалл медленно вращается, покачивается и вспыхивает при выстреле.
         crystal.rotation.y = now / 700;
@@ -647,26 +639,41 @@ export class ArenaView {
           bar,
           slot.area.width - 0.3,
           tower.side,
-          this.trail(tower, tower.hp / tower.maxHp, hit.hitAt, now, delta),
+          this.trail(tower.id, tower.hp / tower.maxHp, hit.hitAt, now, delta),
         );
         if (label.textContent !== String(tower.hp)) label.textContent = String(tower.hp);
         continue;
       }
       const king = slot.kind === "king";
-      this.fx.explosion(root.position, king ? 3 : 2.3, now, king ? 0.9 : 0.65);
+      collapsed = true;
+      this.fx.shatter(crystal.getWorldPosition(new THREE.Vector3()), SIDE_GLOW[tower.side], king);
+      this.fx.explosion(root.position, king ? 3.6 : 2.85, now, king ? 0.85 : 0.6);
+      this.fx.scorch(root.position, slot.area.width * 0.65, now);
       this.fx.debris(root.position, king ? 40 : 28, slot.area.width);
-      this.fx.puff(root.position.clone().setY(1.5), 18, 0x7a7470);
+      this.fx.dust(root.position, 16, slot.area.width, 0xada095);
       this.onEvent?.({
         type: "tower-destroyed",
         king,
         side: tower.side,
         pos: root.position.clone(),
       });
-      this.watched.delete(tower);
+      this.watched.delete(tower.id);
+      this.lags.delete(tower.id);
       label.remove();
       this.labels.delete(slot);
       this.towers.delete(slot);
       root.removeFromParent();
+      for (const m of visual.flash) m.dispose();
+      // Геометрия кристалла и ореол у каждой башни свои.
+      for (const part of crystal.children) {
+        if (part instanceof THREE.Sprite) {
+          part.material.map?.dispose();
+          part.material.dispose();
+        } else if (part instanceof THREE.Mesh) {
+          part.geometry.dispose();
+          part.material.dispose();
+        }
+      }
       const ruins = this.models.prop("ruins", slot.area.width * 0.84, 0.42);
       if (ruins) {
         ruins.position.copy(root.position);
@@ -678,36 +685,6 @@ export class ArenaView {
     if (this.revision !== this.grid.revision || this.crowdRevision !== this.grid.crowdRevision) {
       this.placement();
       this.refreshColors();
-    }
-    const alive = new Set(units.map((u) => u.id));
-    for (const [id, pawn] of this.pawns) {
-      if (alive.has(id)) continue;
-      if (pawn.dying === undefined)
-        this.fx.soul(pawn.root.position, pawn.root.userData.side as Side);
-      if (pawn.dying === undefined)
-        this.onEvent?.({
-          type: "death",
-          id: pawn.root.userData.card as string,
-          side: pawn.root.userData.side as Side,
-          pos: pawn.root.position.clone(),
-        });
-      if (!pawn.actor) pawn.dying = now;
-      if (pawn.actor) {
-        if (pawn.dying === undefined) {
-          pawn.dying = now;
-          pawn.actor.die();
-        }
-        if (now - pawn.dying < 1000) {
-          pawn.actor.updateDeath(delta);
-          continue;
-        }
-        pawn.actor.dispose();
-      }
-      this.fx.puff(pawn.root.position.clone().setY(Math.max(0.3, pawn.root.position.y)));
-      for (const m of pawn.flash) m.dispose();
-      this.lags.delete(id);
-      pawn.root.removeFromParent();
-      this.pawns.delete(id);
     }
     for (const unit of units) {
       let pawn = this.pawns.get(unit.id);
@@ -737,9 +714,11 @@ export class ArenaView {
           pose,
           yaw: root.rotation.y,
           swingAt: -1e9,
-          knockX: 0,
-          knockZ: 0,
-          knockAt: -1e9,
+          glide: new Glide(),
+          recoil: new Recoil(),
+          contactBy: 0,
+          foot: 1,
+          unit,
           stopUntil: 0,
           lean: 0,
           waddle: 0,
@@ -761,25 +740,27 @@ export class ArenaView {
         if (unit.member === 0 || unit.card.count === 1)
           this.onEvent?.({ type: "spawn", id: unit.card.id, side: unit.side, pos: at });
       }
-      if (unit.hp < pawn.hp) pawn.hitAt = now;
+      if (unit.hp < pawn.hp && !this.contacts.damaged.has(unit.id)) pawn.hitAt = now;
       pawn.hp = unit.hp;
       const { root, actor } = pawn;
       const { previous, pos } = unit;
-      const moving = previous.x !== pos.x || previous.y !== pos.y;
+      // Мелкие поправки от соседей не разворачивают модель и не запускают шаг.
+      const moving =
+        Math.hypot(previous.x - pos.x, previous.y - pos.y) > (unit.speed / TICK_RATE) * 0.25;
       const air = unit.movement === "air";
       const rat = unit.card.count > 1;
       const golem = unit.card.id === "stone-golem";
       if (unit.readyAt > pawn.readyAt) {
-        const aim = this.directions.get(unit.id);
+        const aim = this.contacts.hits.get(unit.id);
         const target = aim?.pos ?? targetPosition(unit, units, towers, buildings);
         if (target) pawn.yaw = facing(pos, target, pawn.yaw);
-        if (pawn.readyAt > 0 || unit.readyAt > 0)
-          this.attackEffect(unit, pawn, aim ?? (target && { pos: target, height: 1 }), now);
+        this.attackEffect(unit, pawn, aim ?? (target && { pos: target, height: 1 }), now);
         pawn.readyAt = unit.readyAt;
       } else if (moving && now - pawn.swingAt > (pawn.swing?.duration ?? 0))
         pawn.yaw = facing(previous, pos, pawn.yaw);
       // Модель доворачивается плавно: тяжёлый голем медленнее, крысы — почти мгновенно.
-      root.rotation.y = turn(root.rotation.y, pawn.yaw, golem ? 8 : rat ? 24 : 14, delta);
+      const oldYaw = root.rotation.y;
+      root.rotation.y = turn(oldYaw, pawn.yaw, air ? 7 : golem ? 8 : rat ? 24 : 14, delta);
       // Замирание на долю секунды в момент удара даёт ощущение веса.
       const frozen = now < pawn.stopUntil;
       actor?.update(frozen ? delta * 0.08 : delta, moving, unit.readyAt, unit.speed);
@@ -790,16 +771,24 @@ export class ArenaView {
         },
         air ? 2.25 : 0,
       );
-      root.position.set(w.x, w.y, w.z);
-      // Отлёт от удара: быстро наружу и плавно обратно.
-      const knock = knockback((now - pawn.knockAt) / 280);
-      root.position.x += pawn.knockX * knock;
-      root.position.z += pawn.knockZ * knock;
+      const { glide, recoil } = pawn;
+      glide.follow(w.x, w.z, air, delta);
+      recoil.update(now);
+      root.position.set(glide.x + recoil.x, w.y + recoil.lift, glide.z + recoil.z);
       // Пыль из-под ног: у голема тяжёлые редкие шаги, у крыс — мелкие частые.
       const stride = golem ? 620 : rat ? 260 : 400;
-      if (moving && !air && now - pawn.stepAt > stride) {
+      if (moving && !air && !recoil.lift && now - pawn.stepAt > stride) {
         pawn.stepAt = now;
-        this.fx.footstep(root.position, golem ? 2.2 : rat ? 0.6 : 1, now, golem);
+        pawn.foot *= -1;
+        this.fx.footstep(
+          root.position,
+          golem ? 2.2 : rat ? 0.6 : 1,
+          now,
+          golem,
+          root.rotation.y,
+          pawn.foot,
+          this.terrain.river,
+        );
       }
       // Удар: замах, выпад вперёд (у стрелка — отдача назад) и наклон корпуса.
       const swing = pawn.swing;
@@ -816,7 +805,17 @@ export class ArenaView {
           ? Math.sin((now / stride) * Math.PI) * (golem ? 0.08 : rat ? 0.06 : 0.04)
           : 0;
       pawn.waddle += (sway - pawn.waddle) * follow;
-      pose.rotation.z = pawn.waddle;
+      const bank =
+        air && !this.fx.calm
+          ? glide.roll((root.rotation.y - oldYaw) / Math.max(0.001, delta), delta)
+          : 0;
+      pose.rotation.z = pawn.waddle + bank;
+      if (recoil.tilt) {
+        // Наклон относительно направления удара, даже если боец стоит боком.
+        const angle = Math.atan2(recoil.x, recoil.z) - root.rotation.y;
+        pose.rotation.x += Math.cos(angle) * recoil.tilt;
+        pose.rotation.z -= Math.sin(angle) * recoil.tilt;
+      }
       // Появление: падает с высоты, сплющивается о землю и пружинит. Попадание: сплющивание.
       const hit = Math.max(0, 1 - (now - pawn.hitAt) / 130);
       let stretch = 1 - 0.14 * hit;
@@ -833,7 +832,7 @@ export class ArenaView {
       pose.scale.set(1 / Math.sqrt(stretch), stretch, 1 / Math.sqrt(stretch));
       // Вспышка при попадании: белый отсвет на 130 мс.
       if (hit > 0 || pawn.flashing) {
-        flash(pawn.flash, hit * 0.75);
+        flash(pawn.flash, this.fx.calm ? 0 : hit * 0.65);
         pawn.flashing = hit > 0;
       }
       const ring = rat ? 0.5 : golem ? 0.98 : 0.72;
@@ -865,17 +864,82 @@ export class ArenaView {
           this.trail(unit.id, unit.hp / unit.maxHp, pawn.hitAt, now, delta),
         );
     }
-    this.directions.clear();
-    this.shots.clear();
-    this.indicators.finish();
+    this.contacts.endFrame();
     this.fx.update(Math.min(delta, 0.1), now);
+    this.fallen(now, delta);
+    this.indicators.finish();
     this.camera.position.copy(this.cameraBase).add(this.fx.shakeOffset);
     this.renderer.render(this.scene, this.camera);
+    // В последнем кадре main передаёт alpha=1 и останавливает цикл игры.
+    if (collapsed && alpha === 1) this.finishCollapse(now);
+  }
+
+  private finishCollapse(start: number) {
+    let last = start;
+    const frame = (now: number) => {
+      if (this.lastFrame !== start) return;
+      // На редких кадрах не оставляем осколки и камеру застывшими в полёте.
+      const end = Math.min(start + 2200, now);
+      while (last < end) {
+        const step = Math.min(100, end - last);
+        last += step;
+        this.fx.update(step / 1000, last);
+      }
+      this.camera.position.copy(this.cameraBase).add(this.fx.shakeOffset);
+      this.renderer.render(this.scene, this.camera);
+      if (now - start < 2200) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  private fallen(now: number, delta: number) {
+    for (const [id, pawn] of this.pawns) {
+      const { unit, actor, root, recoil } = pawn;
+      if (unit.hp > 0 || now < pawn.contactBy) continue;
+      const air = unit.movement === "air";
+      const heavy = unit.card.id === "stone-golem";
+      if (pawn.dying === undefined) {
+        pawn.dying = now;
+        this.onEvent?.({
+          type: "death",
+          id: unit.card.id,
+          side: unit.side,
+          pos: root.position.clone(),
+        });
+        pawn.glide.x = root.position.x;
+        pawn.glide.z = root.position.z;
+        recoil.die(now, root.rotation.y, heavy ? 0.35 : 1);
+        flash(pawn.flash, 0);
+        pawn.pose.rotation.set(0, 0, 0);
+        pawn.pose.position.z = 0;
+        actor?.die();
+      }
+      const age = now - pawn.dying;
+      recoil.update(now);
+      // У грифона собственное падение с высоты полёта.
+      root.position.set(pawn.glide.x + recoil.x, air ? 2.25 : recoil.lift, pawn.glide.z + recoil.z);
+      if (age < 1100) {
+        actor?.updateDeath(Math.min(delta, age / 1000));
+        if (!actor) pawn.pose.rotation.z = 1.45 * Math.min(1, age / 350);
+        const scale = 1 - THREE.MathUtils.smoothstep(age, 850, 1100);
+        root.scale.setScalar(scale);
+        if (air) root.position.y *= scale;
+        this.indicators.shadow(root.position, (heavy ? 1.05 : 0.65) * scale, false);
+        continue;
+      }
+      this.fx.soul(root.position, unit.side);
+      this.fx.puff(root.position, 4);
+      actor?.dispose();
+      for (const m of pawn.flash) m.dispose();
+      this.lags.delete(id);
+      root.removeFromParent();
+      this.pawns.delete(id);
+    }
   }
 
   /** Светлый «след урона» на полоске HP: держится миг после удара и плавно стекает. */
-  private readonly lags = new Map<unknown, number>();
-  private trail(key: unknown, ratio: number, hitAt: number, now: number, delta: number) {
+  private readonly lags = new Map<number, number>();
+  private trail(key: number, ratio: number, hitAt: number, now: number, delta: number) {
     let lag = this.lags.get(key) ?? ratio;
     if (lag < ratio) lag = ratio;
     else if (now - hitAt > 280) lag = Math.max(ratio, lag - delta * 0.9);
@@ -884,7 +948,6 @@ export class ArenaView {
   }
 
   private readonly ruins: THREE.Group[] = [];
-  private readonly directions = new Map<number, Aim>();
   beforeTick(
     units: readonly Unit[],
     towers: readonly Tower[],
@@ -892,34 +955,12 @@ export class ArenaView {
     tick: number,
   ) {
     this.tick = tick;
-    const height = (pos: SimPos) => {
-      const unit = units.find((u) => u.pos === pos);
-      return !unit ? 2 : unit.movement === "air" ? 2.9 : unit.card.count > 1 ? 0.45 : 1.1;
-    };
-    // После смертельного удара цель уже исчезнет из массива симуляции.
-    for (const u of units) {
-      if (u.readyAt > tick) continue;
-      const target = targetPosition(u, units, towers, buildings);
-      if (target) this.directions.set(u.id, { pos: target, height: height(target) });
-    }
-    // Башни и здания стреляют в ближайшего врага в радиусе — как в симуляции.
-    for (const source of [...towers, ...buildings]) {
-      if (source.hp <= 0 || source.readyAt > tick) continue;
-      const enemy = nearestEnemy(source, units, source.attackRadius);
-      if (enemy) this.shots.set(source, { pos: enemy.pos, height: height(enemy.pos) });
-    }
+    this.contacts.before(units, towers, buildings, tick);
   }
 
   /** Урон и выстрелы башни или здания по сравнению с прошлым кадром. */
-  private watch(
-    key: object,
-    hp: number,
-    readyAt: number,
-    top: THREE.Vector3,
-    side: Side,
-    id: string,
-    now: number,
-  ) {
+  private watch(source: Tower | Building, top: THREE.Vector3, side: Side, id: string, now: number) {
+    const { hp, readyAt, id: key } = source;
     let w = this.watched.get(key);
     if (!w) {
       w = { hp, readyAt, hitAt: -1e9, shotAt: -1e9 };
@@ -929,20 +970,24 @@ export class ArenaView {
     if (readyAt > w.readyAt) {
       w.shotAt = now;
       this.fx.muzzle(top, id === "rune-obelisk" ? 0xffd77a : SIDE_GLOW[side]);
-      const aim = this.shots.get(key);
+      const aim = this.contacts.hits.get(key);
       if (aim) {
         const world = simToWorld(aim.pos, aim.height);
         const to = new THREE.Vector3(world.x, world.y, world.z);
         // Обелиск бросает золотой шар, башни — заряд из кристалла цвета своей стороны.
         const kind = id === "rune-obelisk" ? "orb" : "rune";
         const color = kind === "orb" ? 0xffd77a : SIDE_GLOW[side];
+        this.waitForContact(aim, now);
         this.fx.projectile(
           kind,
           top,
           to,
           now,
           () => {
-            this.fx.sparks(to, color, 9, 3.5);
+            const t = performance.now();
+            this.fx.shockwave(to, kind === "orb" ? 1 : 0.72, t, color);
+            this.fx.sparks(to, color, 7, 4.5);
+            this.strike(aim, top, kind === "orb" ? 0.26 : 0.15, 50, t);
             this.onEvent?.({ type: "impact", id, pos: to });
           },
           color,
@@ -955,13 +1000,24 @@ export class ArenaView {
   }
 
   /** Отложенные эффекты: искры и отлёт в момент, когда удар «достаёт» цель. */
-  private readonly queue: { at: number; run: () => void }[] = [];
+  private readonly queue: Delayed[] = [];
+  private readonly freeQueue: Delayed[] = [];
   private later(at: number, run: () => void) {
-    this.queue.push({ at, run });
+    const item = this.freeQueue.pop() ?? { at };
+    item.at = at;
+    item.run = run;
+    this.queue.push(item);
   }
   private runQueue(now: number) {
-    for (let i = this.queue.length - 1; i >= 0; i--)
-      if (this.queue[i]!.at <= now) this.queue.splice(i, 1)[0]!.run();
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      const item = this.queue[i]!;
+      if (item.at > now) continue;
+      const last = this.queue.pop()!;
+      if (i < this.queue.length) this.queue[i] = last;
+      item.run?.();
+      item.run = undefined;
+      this.freeQueue.push(item);
+    }
   }
 
   /** Выстрел или удар бойца: замах, болт или искры, след меча, ударная волна голема. */
@@ -977,6 +1033,7 @@ export class ArenaView {
     if (!aim) return;
     const world = simToWorld(aim.pos, aim.height);
     const to = new THREE.Vector3(world.x, world.y, world.z);
+    this.waitForContact(aim, now);
     const knock = swing?.knock ?? 0;
     if (id === "griffin") {
       // Грифон бьёт издалека: из клюва вылетает сгусток ветра.
@@ -987,20 +1044,27 @@ export class ArenaView {
           .clone()
           .addScaledVector(ahead, 0.7)
           .setY(root.position.y + 0.9);
-        this.fx.projectile("orb", from, to, t, () => {
-          this.fx.sparks(to, 0xfffbe8, 8, 3.5);
-          this.onEvent?.({ type: "impact", id, pos: to });
-          this.strike(to, from, knock, unit.side, 60, performance.now());
-        });
+        this.fx.projectile(
+          "orb",
+          from,
+          to,
+          t,
+          () => {
+            this.fx.gust(to, pawn.yaw, performance.now());
+            this.onEvent?.({ type: "impact", id, pos: to });
+            this.strike(aim, from, knock, 60, performance.now());
+          },
+          0x95ffe9,
+        );
       });
       return;
     }
     if (id === "crossbowman") {
       const from = root.position.clone().setY(root.position.y + 1.5);
       this.fx.projectile("bolt", from, to, now, () => {
-        this.fx.sparks(to, 0xfff0c0, 6, 2.5);
+        this.fx.splinters(to, from);
         this.onEvent?.({ type: "impact", id, pos: to });
-        this.strike(to, from, knock, unit.side, 50, performance.now());
+        this.strike(aim, from, knock, 50, performance.now());
       });
       return;
     }
@@ -1012,9 +1076,11 @@ export class ArenaView {
       if (golem) {
         const ground = to.clone().lerp(at, 0.35).setY(0);
         this.fx.shockwave(ground, 2.4, t);
-        this.fx.dust(ground, 14, 1.5, 0xb8a68a);
+        this.fx.dust(ground, 9, 1.4, 0xb8a68a);
+        this.fx.debris(ground, 6, 0.6, 0x9b8e7e, true);
+        this.wave(ground, 2.4, unit.side, t, false);
         this.fx.shake(0.16);
-      } else if (id === "rat-pack") this.fx.sparks(to, 0xff8a7a, 4, 2);
+      } else if (id === "rat-pack") this.fx.bite(to);
       else {
         this.fx.sparks(to, 0xfff0b0, 9, 4);
         const ahead = new THREE.Vector3(Math.sin(pawn.yaw), 0, Math.cos(pawn.yaw)).multiplyScalar(
@@ -1030,39 +1096,52 @@ export class ArenaView {
           1.15,
         );
       }
-      this.strike(to, at, knock, unit.side, golem ? 90 : 60, t);
+      this.strike(aim, at, knock, 60, t);
     });
   }
 
-  /** Боец, в которого попали, отлетает от удара и на миг замирает. */
-  private strike(
-    at: THREE.Vector3,
-    from: THREE.Vector3,
-    knock: number,
-    side: Side,
-    stop: number,
-    now: number,
-  ) {
-    let best: Pawn | undefined;
-    let nearest = 1.3;
+  /** Смертельный урон уже учтён, но модель ждёт касания болта или меча. */
+  private waitForContact(aim: Aim, now: number) {
+    const victim = aim.victim === undefined ? undefined : this.pawns.get(aim.victim);
+    if (victim && aim.lethal) victim.contactBy = now + 550;
+  }
+
+  private strike(aim: Aim, from: THREE.Vector3, knock: number, stop: number, now: number) {
+    if (aim.victim === undefined) return;
+    const pawn = this.pawns.get(aim.victim);
+    if (!pawn || pawn.dying !== undefined) return;
+    const p = pawn.root.position;
+    const mass = pawn.unit.card.id === "stone-golem" ? 0.25 : 1;
+    if (aim.lethal) pawn.contactBy = 0;
+    pawn.stopUntil = now + stop;
+    pawn.hitAt = now;
+    pawn.recoil.kick(
+      now,
+      p.x - from.x,
+      p.z - from.z,
+      knock * mass * (this.fx.calm ? 0.3 : 1),
+      false,
+    );
+  }
+
+  /** У голема — только отдача рядом с постройкой. У руны — только поражённые враги. */
+  private wave(center: THREE.Vector3, radius: number, side: Side, now: number, fire: boolean) {
     for (const pawn of this.pawns.values()) {
-      if (pawn.dying !== undefined || pawn.root.userData.side === side) continue;
-      const d = Math.hypot(pawn.root.position.x - at.x, pawn.root.position.z - at.z);
-      if (d < nearest) {
-        nearest = d;
-        best = pawn;
-      }
+      const u = pawn.unit;
+      if (u.side === side || pawn.dying !== undefined) continue;
+      const heavy = u.card.id === "stone-golem";
+      const air = u.movement === "air";
+      if (!fire && (air || heavy || !u.hp)) continue;
+      const p = simToWorld(u.pos);
+      const dx = p.x - center.x,
+        dz = p.z - center.z;
+      const distance = Math.hypot(dx, dz);
+      if (distance > radius || (fire && u.hp >= pawn.hp)) continue;
+      const power = (fire ? 1.05 : 0.78) * (1 - (0.45 * distance) / radius);
+      const high = !heavy && !air && !this.fx.calm;
+      pawn.recoil.kick(now, dx, dz, power * (high ? 1 : 0.2), high);
+      pawn.contactBy = 0;
     }
-    if (!best) return;
-    const dx = best.root.position.x - from.x,
-      dz = best.root.position.z - from.z;
-    const length = Math.hypot(dx, dz) || 1;
-    // Тяжёлый голем почти не сдвигается.
-    const mass = best.root.userData.card === "stone-golem" ? 0.25 : 1;
-    best.knockX = (dx / length) * knock * mass;
-    best.knockZ = (dz / length) * knock * mass;
-    best.knockAt = now;
-    best.stopUntil = now + stop;
   }
 
   private readonly obeliskTemplates = new Map<Building["side"], THREE.Group>();

@@ -132,7 +132,7 @@ export class Indicators {
     private camera: THREE.Camera,
   ) {
     this.bars = this.makeBars(128);
-    this.bars.renderOrder = 2;
+    this.bars.renderOrder = 8;
     this.rings = new THREE.InstancedMesh(
       new THREE.RingGeometry(0.72, 1, 32),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.85 }),
@@ -189,7 +189,7 @@ export class Indicators {
     geometry.setAttribute("barInfo", this.barInfo);
     const mesh = new THREE.InstancedMesh(geometry, this.barMaterial, count);
     mesh.setColorAt(0, this.outline);
-    mesh.renderOrder = 2;
+    mesh.renderOrder = 8;
     return mesh;
   }
 
@@ -243,8 +243,8 @@ export class Indicators {
   shadow(pos: THREE.Vector3, radius: number, air: boolean) {
     const m = this.matrix;
     m.rotation.set(0, 0, 0);
-    m.position.set(pos.x, 0.03, pos.z);
-    m.scale.setScalar(radius);
+    m.position.set(pos.x + radius * 0.12, 0.03, pos.z - radius * 0.08);
+    m.scale.set(radius * 1.12, 1, radius * 0.92);
     this.add(this.shadows, air ? this.faint : this.dark);
   }
   ring(pos: THREE.Vector3, side: Side, radius: number) {

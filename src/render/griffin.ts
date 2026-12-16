@@ -1,3 +1,5 @@
+import { SeededRandom } from "../sim/core";
+import { bounce } from "./motion";
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import type { Side } from "../shared/grid";
@@ -10,6 +12,7 @@ import type { Side } from "../shared/grid";
  * Геометрия общая для всех грифонов одной стороны.
  */
 
+const wingPhase = new SeededRandom(291);
 const TEAM = { player: 0x2f63e8, enemy: 0xe2402c };
 const FUR = 0xd2a15e;
 const FUR_DARK = 0x94622f;
@@ -251,9 +254,10 @@ export class GriffinActor {
   readonly body = new THREE.Group();
   private readonly pose = new THREE.Group();
   private readonly wings: { shoulder: THREE.Group; tip: THREE.Group; sign: number }[] = [];
-  private phase = Math.random() * Math.PI * 2;
+  private phase = wingPhase.next() * Math.PI * 2;
   private readyAt = 0;
   private attackTime = -1;
+  private cruise = 0;
   private deathTime = -1;
 
   constructor(
@@ -300,9 +304,10 @@ export class GriffinActor {
       this.readyAt = readyAt;
       this.attackTime = 0;
     }
-    const attacking = this.attackTime >= 0 && this.attackTime < 0.45;
     if (this.attackTime >= 0) this.attackTime += delta;
-    this.phase += delta * Math.PI * 2 * (moving ? 2.4 : 1.8);
+    const attacking = this.attackTime >= 0 && this.attackTime < 0.45;
+    this.cruise += (Number(moving) - this.cruise) * (1 - Math.exp(-6 * delta));
+    this.phase += delta * Math.PI * 2 * (1.8 + 0.6 * this.cruise);
     // Взмах вниз резкий, подъём плавный: так полёт выглядит мощнее.
     const wave = Math.sin(this.phase);
     const flap = wave > 0 ? wave : -Math.pow(-wave, 0.6);
@@ -310,7 +315,7 @@ export class GriffinActor {
     const a = attacking ? Math.sin((this.attackTime / 0.45) * Math.PI) : 0;
     // Тело чуть поднимается на каждом взмахе вниз.
     this.pose.position.set(0, -0.12 * flap - 0.18 * a, 0.5 * a);
-    this.pose.rotation.x = (moving ? 0.14 : 0.04) + 0.05 * flap + 0.5 * a;
+    this.pose.rotation.x = 0.04 + 0.1 * this.cruise + 0.05 * flap + 0.5 * a;
     for (const w of this.wings) {
       // Левое крыло зеркальное (scale.x = -1), поэтому угол плеча берём со знаком стороны.
       w.shoulder.rotation.z = w.sign * ((0.15 + 0.62 * flap) * (1 - a) + 1.1 * a);
@@ -325,14 +330,15 @@ export class GriffinActor {
   updateDeath(delta: number) {
     if (this.deathTime < 0) return;
     this.deathTime += delta;
-    const t = Math.min(1, this.deathTime / 0.75);
+    const t = Math.min(1, this.deathTime / 0.52);
     // Крылья складываются, грифон заваливается набок и падает на землю.
     for (const w of this.wings) {
       w.shoulder.rotation.z = THREE.MathUtils.lerp(w.shoulder.rotation.z, w.sign * -0.35, 0.2);
       w.tip.rotation.z = THREE.MathUtils.lerp(w.tip.rotation.z, -0.8, 0.2);
     }
     this.pose.rotation.z = 1.3 * t;
-    this.pose.position.y = -(this.altitude - 0.45) * t * t;
+    const rebound = this.deathTime - 0.52;
+    this.pose.position.y = -(this.altitude - 0.45) * t * t + bounce(rebound, 0.18, 0.16);
   }
 
   dispose() {}

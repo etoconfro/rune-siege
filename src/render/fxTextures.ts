@@ -96,3 +96,37 @@ export function puffTexture() {
     g.restore();
   });
 }
+
+/** Неровный край сажи и вдавленный след с подсвеченной нижней кромкой. */
+export function markTexture(foot: boolean) {
+  return canvas(128, (g, c) => {
+    g.translate(c, c);
+    g.scale(c, c);
+    if (foot) {
+      g.fillStyle = "#e5c588";
+      g.beginPath();
+      g.roundRect(-0.65, -0.75, 1.3, 1.64, 0.35);
+      g.fill();
+      g.fillStyle = "#392416";
+      g.beginPath();
+      g.roundRect(-0.65, -0.84, 1.3, 1.6, 0.35);
+      g.fill();
+      g.fillStyle = "#755133";
+      g.fillRect(-0.55, -0.38, 1.1, 0.13);
+      return;
+    }
+    const smoke = g.createRadialGradient(0, 0, 0, 0, 0, 1);
+    smoke.addColorStop(0, "#211012");
+    smoke.addColorStop(0.54, "#382121df");
+    smoke.addColorStop(1, "#622a0a00");
+    g.fillStyle = smoke;
+    g.fillRect(-1, -1, 2, 2);
+    for (let i = 0; i < 31; i++) {
+      g.rotate(2.4);
+      g.fillStyle = i % 3 ? "#32160866" : "#b9531d55";
+      g.beginPath();
+      g.ellipse(0.55, 0, 0.16 + 0.13 * Math.sin(i * 3.3), 0.032, 0, 0, 2 * Math.PI);
+      g.fill();
+    }
+  });
+}

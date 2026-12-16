@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { SeededRandom } from "../sim/core";
 import { cellToWorld, type ArenaConfig, type TowerSlot } from "../shared/grid";
 
 /**
@@ -413,6 +414,7 @@ const waterFragment = /* glsl */ `
 // ---------- Сборка ----------
 
 export interface Terrain {
+  river: RiverShape;
   update(seconds: number): void;
 }
 
@@ -492,11 +494,13 @@ export function buildTerrain(
   water.position.set(0, WATER_LEVEL, river.center);
   scene.add(water);
 
+  grass(scene, hw, hh, river, uniforms.time);
   bridges(scene, river);
   border(scene, cfg, river);
   const clouds = cloudShadows(scene, anisotropy);
 
   return {
+    river,
     update(seconds) {
       uniforms.time.value = seconds;
       // Тени облаков медленно плывут по полю.
@@ -673,4 +677,56 @@ function border(scene: THREE.Scene, cfg: ArenaConfig, river: RiverShape) {
   });
   mesh.castShadow = mesh.receiveShadow = true;
   scene.add(mesh);
+}
+
+/** Небольшие пучки травы. Один буфер, ветер двигает только кончики. */
+function grass(
+  scene: THREE.Scene,
+  hw: number,
+  hh: number,
+  river: RiverShape,
+  time: { value: number },
+) {
+  const random = new SeededRandom(476);
+  const positions: number[] = [];
+  for (let i = 0; i < 380; i++) {
+    const x = (random.next() * 2 - 1) * (hw - 0.2);
+    const z = (random.next() * 2 - 1) * (hh - 0.2);
+    if (Math.abs(z - river.center) < river.half + 0.8 || Math.abs(z) > hh * 0.55) continue;
+    if (river.bridges.some((b) => x > b.x0 - 0.32 && x < b.x1 + 0.32)) continue;
+    for (let j = -1; j <= 1; j++) {
+      const base = x + j * 0.055;
+      positions.push(
+        base - 0.05,
+        0,
+        z,
+        base + 0.05,
+        0,
+        z,
+        base + j * 0.09,
+        0.14 + random.next() * 0.17,
+        z - 0.08,
+      );
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  const material = new THREE.ShaderMaterial({
+    uniforms: { time },
+    vertexShader: `
+      uniform float time;
+      varying float light;
+      void main(){
+        vec3 p=position;
+        p.x += p.y * 0.42 * sin(2.7*time + p.x*1.6+p.z);
+        light = min(1.,p.y*3.6);
+        gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+      }`,
+    fragmentShader: `
+      varying float light;
+      void main() {
+        gl_FragColor=vec4(mix(vec3(0.25,0.51,0.17),vec3(0.71,0.88,0.29),light),1.);
+      }`,
+  });
+  scene.add(new THREE.Mesh(geometry, material));
 }
