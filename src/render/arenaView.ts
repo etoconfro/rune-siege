@@ -1,4 +1,5 @@
-import { towerModel, griffinPlaceholder, type Animated, type Models } from "./models";
+import { griffinPlaceholder, type Animated, type Models } from "./models";
+import { towerModel } from "./towerModel";
 import { Indicators } from "./indicators";
 import { landscape } from "./scenery";
 import { Butterflies } from "./ambient";
@@ -90,7 +91,7 @@ const CAMERA_PITCH_DEG = 60;
 /** Бойцы крупнее моделей по умолчанию, в одну меру с телами в cards.json (+12%). */
 const UNIT_SIZE = 1.12;
 
-const crystalY = (king: boolean) => (king ? 4.75 : 3.95);
+const crystalY = (king: boolean) => (king ? 4.9 : 4.15);
 
 // Подписи и границы кадра сохраняют прежние высоты независимо от размера модели.
 function towerBar(slot: TowerSlot) {
@@ -105,12 +106,19 @@ const SIDE_SHOT: Record<Side, number> = { player: 0x2f95ff, enemy: 0xff3d2e };
  * Кадр неподвижной ровной (ортографической) камеры: самый крупный масштаб, при котором
  * все точки (углы поля и подписи башен) помещаются в холст с отступами в экранных пикселях.
  */
-export function fitCamera(points: readonly THREE.Vector3[], pitch: number, w: number, h: number) {
+export function fitCamera(
+  points: readonly THREE.Vector3[],
+  pitch: number,
+  w: number,
+  h: number,
+  mirror = false,
+) {
   const label = 22,
     bottomPadding = 5;
   const dist = 60;
   const camera = new THREE.OrthographicCamera();
-  camera.position.set(0, dist * Math.sin(pitch), dist * Math.cos(pitch));
+  // Развёрнутый вид (второй игрок онлайн): камера с другой стороны поля.
+  camera.position.set(0, dist * Math.sin(pitch), (mirror ? -1 : 1) * dist * Math.cos(pitch));
   camera.lookAt(0, 0, 0);
   camera.updateMatrixWorld();
   const p = new THREE.Vector3();
@@ -239,6 +247,8 @@ export class ArenaView {
     private readonly canvas: HTMLCanvasElement,
     private readonly grid: BattleGrid,
     private readonly models: Models,
+    /** Сторона этого игрока. В онлайне второй игрок играет за "enemy" и видит поле развёрнутым. */
+    private readonly local: Side = "player",
   ) {
     this.fx = new Effects(this.scene, this.camera, canvas);
     if (import.meta.env.DEV)
@@ -308,7 +318,7 @@ export class ArenaView {
     this.aim.renderOrder = 4;
     this.scene.add(this.aim);
 
-    this.placementSet = new Set(grid.placementCells("player").map((c) => this.index(c)));
+    this.placementSet = new Set(grid.placementCells(local).map((c) => this.index(c)));
     this.addTowers();
     this.refreshColors();
 
@@ -327,8 +337,8 @@ export class ArenaView {
         const c = { col, row };
         if (
           this.selected
-            ? this.grid.canPlay(this.selected, cellCenter(c, this.grid.cfg), "player")
-            : this.grid.canPlaceUnit(c, "player")
+            ? this.grid.canPlay(this.selected, cellCenter(c, this.grid.cfg), this.local)
+            : this.grid.canPlaceUnit(c, this.local)
         ) {
           this.placementSet.add(this.index(c));
           const w = cellToWorld(c, this.grid.cfg);
@@ -464,12 +474,12 @@ export class ArenaView {
     const root = new THREE.Group();
     const actors: Animated[] = [];
     const parts: THREE.Object3D[] = [];
-    if (card.type === "building") parts.push(this.obelisk("player"));
+    if (card.type === "building") parts.push(this.obelisk(this.local));
     else if (card.type === "unit") {
       for (let member = 0; member < card.count; member++) {
         const actor = this.models.actor(card.id);
         const body =
-          actor?.body ?? this.placeholderFor(card.id, card.unit.movement, card.count, "player");
+          actor?.body ?? this.placeholderFor(card.id, card.unit.movement, card.count, this.local);
         if (actor) actors.push(actor);
         if (card.count > 1)
           body.position.add(
@@ -555,13 +565,13 @@ export class ArenaView {
     if (!hit) return;
     // pick уже направил луч из камеры. Нажатие на вершину тоже выбирает здание.
     for (const building of buildings) {
-      if (building.side !== "player" || !building.hp) continue;
+      if (building.side !== this.local || !building.hp) continue;
       const mesh = this.obelisks.get(building.id);
       if (!mesh) continue;
       const onBase = rectCells(building.area).some((c) => this.index(c) === this.index(hit.cell));
       if (!onBase && !this.raycaster.intersectObject(mesh, true).length) continue;
       this.inspected = { building, until: performance.now() + 1400 };
-      this.range.show(mesh.position, building.attackRadius, SIDE_SHOT.player);
+      this.range.show(mesh.position, building.attackRadius, SIDE_SHOT[this.local]);
       return;
     }
   }
@@ -584,7 +594,7 @@ export class ArenaView {
     const center = worldToSim(mesh.position);
     for (const group of [units, towers, buildings]) {
       for (const target of group) {
-        if (!target.hp || target.side === "player" || !inRadius(center, mesh.scale.x, target))
+        if (!target.hp || target.side === this.local || !inRadius(center, mesh.scale.x, target))
           continue;
         if (source) {
           if ("slot" in target) continue;
@@ -1355,6 +1365,8 @@ export class ArenaView {
       root.add(body);
       const king = tower.kind === "king";
       body.add(towerModel(tower.side, king));
+      // Ворота башни смотрят на камеру и у развёрнутого вида.
+      if (this.local === "enemy") body.rotation.y = Math.PI;
       const flashy = ownMaterials(body);
       // Рунный кристалл цвета стороны парит над крышей: из него башня стреляет.
       const crystal = new THREE.Group();
@@ -1453,7 +1465,7 @@ export class ArenaView {
     const corners = [-1, 1].flatMap((x) =>
       [-1, 1].map((z) => new THREE.Vector3(x * hw, 0, z * hh)),
     );
-    const view = fitCamera([...corners, ...this.framePoints], pitch, w, h);
+    const view = fitCamera([...corners, ...this.framePoints], pitch, w, h, this.local === "enemy");
     Object.assign(this.camera, view.frame);
     this.camera.near = 0.1;
     this.camera.far = 200;

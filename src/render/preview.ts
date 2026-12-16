@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { simToWorld } from "../shared/grid";
 import type { Effects } from "./effects";
 import type { Indicators } from "./indicators";
-import { towerModel, type Models } from "./models";
+import { type Models } from "./models";
+import { towerModel } from "./towerModel";
 import { Recoil, deathScale, tumble } from "./motion";
 
 /** Только для pnpm dev. У показа свои модели, к состоянию матча доступа нет. */

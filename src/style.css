@@ -1433,3 +1433,75 @@ aside {
     height: 72px;
   }
 }
+
+/* ---------- Игра с другом ---------- */
+body.online .friend {
+  display: none;
+}
+.lobby {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(12 8 5 / 0.82);
+  backdrop-filter: blur(4px);
+}
+.lobby .panel {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  width: min(100%, 380px);
+  padding: 22px 20px;
+  border: 2px solid var(--gold-lo);
+  border-radius: 16px;
+  background: radial-gradient(circle at 50% 0%, #4a3423, #1e140d 80%);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.6);
+  color: var(--gold-hi);
+  text-align: center;
+  font: 600 15px var(--ui);
+}
+.lobby h2 {
+  margin: 0;
+  font-size: 22px;
+  color: var(--gold);
+}
+.lobby .msg {
+  margin: 0;
+  line-height: 1.4;
+}
+.lobby .link {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.lobby .link[hidden] {
+  display: none;
+}
+.lobby input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px;
+  border: 1.5px solid var(--gold-lo);
+  border-radius: 10px;
+  background: #120b07;
+  color: var(--gold-hi);
+  font:
+    13px ui-monospace,
+    monospace;
+}
+.lobby button {
+  padding: 10px 16px;
+  border: 1.5px solid var(--gold-lo);
+  border-radius: 10px;
+  background: linear-gradient(#f5cf6e, #c8902f);
+  color: #2b1a0c;
+  font: 700 14px var(--ui);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.lobby .leave {
+  background: transparent;
+  color: var(--gold);
+}
