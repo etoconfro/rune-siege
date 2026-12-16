@@ -134,6 +134,8 @@ func _on_events(spells_before: Dictionary) -> void:
 					arena.tower_hit(sim.towers.find(tgt))
 				if src.kind == "unit":
 					sound.emit("attack-" + src.card["id"])
+					if src.splash_radius > 0.0:
+						Fx.mage_cast(self, _source_point(src))
 				elif src.kind == "building":
 					sound.emit("attack-rune-obelisk")
 			"impact":
@@ -146,7 +148,9 @@ func _on_events(spells_before: Dictionary) -> void:
 					Fx.mage_blast(self, Vector3(at.x, 0.05, at.z), shot["source"].splash_radius)
 				else:
 					Fx.burst(self, _target_point(shot["target"]), _shot_color(shot), 10, 0.25)
-				if shot["source"].kind != "tower":
+				if shot["source"].splash_radius > 0.0:
+					sound.emit("impact-fire-mage")
+				elif shot["source"].kind != "tower":
 					sound.emit("impact")
 			"blast":
 				var hit: UnitActor = _actors.get(e["target"].id)
@@ -269,6 +273,9 @@ func _source_point(src: Fighter) -> Vector3:
 		return ArenaGrid.sim_to_world(src.pos, 2.05) + Vector3(0, 0, 0.6)
 	if src.movement == "air":
 		return ArenaGrid.sim_to_world(src.pos, GriffinModel.ALTITUDE + 0.3)
+	if src.splash_radius > 0.0:
+		# Огненный шар вылетает из камня на поднятом посохе мага.
+		return ArenaGrid.sim_to_world(src.pos, 2.1)
 	return ArenaGrid.sim_to_world(src.pos, 1.3)
 
 
@@ -307,7 +314,11 @@ func _sync_shots(alpha: float, now: int) -> void:
 		if bolt:
 			p.y += sin(t * PI) * minf(0.3, a.distance_to(b) * 0.045) * 4.0
 		elif fire:
-			p.y += sin(t * PI) * minf(1.4, a.distance_to(b) * 0.22)
+			var lift := minf(1.4, a.distance_to(b) * 0.22)
+			p.y += sin(t * PI) * lift
+			node.position = p
+			Fx.aim_mage_fireball(node, (b - a) + Vector3.UP * lift * PI * cos(t * PI), Time.get_ticks_msec() / 1000.0)
+			continue
 		var dir := b - a
 		node.position = p
 		if dir.length() > 0.01:

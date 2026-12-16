@@ -209,6 +209,7 @@ func _layout() -> void:
 
 func _on_match_started() -> void:
 	_select(-1)
+	sounds.music(true)
 	_result.visible = false
 	_crowns = {"player": 0, "enemy": 0}
 	_announced.clear()
@@ -245,9 +246,11 @@ func _process(_delta: float) -> void:
 	if m.double_mana() and not m.overtime and not _announced.has("double"):
 		_announced["double"] = true
 		_announce("×2 мана!", Color("#e09bff"))
+		sounds.play("last-minute")
 	if m.overtime and not _announced.has("overtime"):
 		_announced["overtime"] = true
 		_announce("Овертайм!", Color("#ffb347"))
+		sounds.play("last-minute")
 	if m.result != "" and not _result.visible:
 		_show_result(m)
 
@@ -267,6 +270,8 @@ func _on_card_pressed(view: CardView) -> void:
 func _select(index: int, keep := false) -> void:
 	if index == _selected and not keep:
 		index = -1
+	if index >= 0 and index != _selected:
+		sounds.play("card-pick")
 	_selected = index
 	for v in _cards:
 		v.set_selected(v.index == index)
@@ -335,7 +340,10 @@ func _hover(p: Vector2) -> void:
 
 ## Сыграть карту в точку экрана. false — мимо поля, не хватает маны или некуда ставить.
 func _try_play(index: int, p: Vector2) -> bool:
-	if not _over_field(p) or _cards[index].locked:
+	if not _over_field(p):
+		return false
+	if _cards[index].locked:
+		sounds.play("no-mana")
 		return false
 	var grid: BattleGrid = battle.sim.grid
 	var spot: SimPos = arena.placement.snap(grid, arena.screen_to_sim(p, true))
@@ -402,6 +410,7 @@ func _on_tower_fallen(side: String, world: Vector3) -> void:
 	t.tween_property(crown, "position", badge.position + Vector2(60, -4), 0.7).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
 	t.tween_property(crown, "scale", Vector2(0.6, 0.6), 0.7)
 	t.set_parallel(false)
+	t.tween_callback(sounds.play.bind("crown"))
 	t.tween_callback(crown.queue_free)
 
 
@@ -441,7 +450,9 @@ func _build_result() -> void:
 	again.add_theme_stylebox_override("normal", _style(Color("#3f7dff"), 18, Color("#bcd3ff"), 3))
 	again.add_theme_stylebox_override("hover", _style(Color("#5a91ff"), 18, Color("#ffffff"), 3))
 	again.add_theme_stylebox_override("pressed", _style(Color("#2c5ed0"), 18, Color("#bcd3ff"), 3))
-	again.pressed.connect(func(): battle.restart())
+	again.pressed.connect(func():
+		sounds.play("button")
+		battle.restart())
 	var row := CenterContainer.new()
 	row.add_child(again)
 	box.add_child(row)
@@ -450,6 +461,8 @@ func _build_result() -> void:
 func _show_result(m: MatchState) -> void:
 	_select(-1)
 	var mine := "draw" if m.result == "draw" else ("win" if m.result == battle.local else "loss")
+	sounds.music(false)
+	sounds.play("defeat" if mine == "loss" else "victory")
 	var box: VBoxContainer = _result.get_node("Box")
 	(box.get_node("Art") as TextureRect).texture = load("res://assets/ui/%s.webp" % ("defeat" if mine == "loss" else "victory"))
 	(box.get_node("Title") as Label).text = {"win": "Победа", "loss": "Поражение", "draw": "Ничья"}[mine]

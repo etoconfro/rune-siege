@@ -1,29 +1,41 @@
-## Звуки боя: записи CC0 из assets/sounds (копия public/sounds). Те же записи и громкость,
-## что в src/audio.ts. Синтезированные там звуки (выбор карты, корона, музыка) — позже.
+## Звуки боя и меню: записи CC0 из assets/sounds (копия public/sounds, собирает
+## tools/make-sounds.py). Громкость файлов уже выровнена, здесь — только баланс между ними.
 class_name Sounds
 extends Node
 
 const MAP := {
+	"card-pick": [["card-pick"], 0.8],
+	"place": [["card-place"], 0.9],
+	"no-mana": [["no-mana"], 0.8],
+	"button": [["button"], 0.8],
 	"spawn-rune-guard": [["spawn-guard"], 0.9],
-	"spawn-crossbowman": [["spawn-crossbow"], 0.8],
-	"spawn-stone-golem": [["spawn-golem"], 0.6],
-	"spawn-griffin": [["wings"], 0.5],
-	"spawn-rune-obelisk": [["spawn-obelisk"], 0.42],
-	"spawn-rat-pack": [["bite"], 0.3],
-	"spawn-fire-mage": [["spawn-obelisk"], 0.35],
-	"attack-fire-mage": [["gust"], 0.2],
-	"attack-rune-guard": [["sword-1", "sword-2"], 0.32],
-	"attack-rat-pack": [["bite"], 0.3],
-	"attack-stone-golem": [["golem-hit-1", "golem-hit-2"], 0.5],
-	"attack-griffin": [["gust"], 0.22],
-	"attack-crossbowman": [["crank"], 0.25],
-	"impact": [["hit-1", "hit-2", "hit-3"], 0.28],
-	"death": [["death"], 0.4],
-	"explosion": [["explosion"], 0.7],
-	"tower": [["tower-fall"], 0.8],
-	"building": [["building-fall"], 0.6],
-	"place": [["crank"], 0.2],
+	"spawn-crossbowman": [["spawn-crossbow"], 0.85],
+	"spawn-stone-golem": [["spawn-golem"], 1.0],
+	"spawn-griffin": [["wings"], 0.6],
+	"spawn-rune-obelisk": [["spawn-obelisk"], 0.8],
+	"spawn-rat-pack": [["spawn-rats"], 0.75],
+	"spawn-fire-mage": [["spawn-mage"], 0.9],
+	"attack-rune-guard": [["sword-1", "sword-2", "sword-3"], 0.75],
+	"attack-crossbowman": [["crossbow"], 0.65],
+	"attack-stone-golem": [["golem-hit-1", "golem-hit-2"], 0.9],
+	"attack-rat-pack": [["bite"], 0.55],
+	"attack-griffin": [["gust"], 0.6],
+	"attack-rune-obelisk": [["orb"], 0.55],
+	"attack-fire-mage": [["mage-cast"], 0.75],
+	"impact-fire-mage": [["mage-hit"], 0.9],
+	"impact": [["hit-1", "hit-2", "hit-3"], 0.55],
+	"death": [["death"], 0.7],
+	"whistle": [["whistle"], 0.8],
+	"explosion": [["explosion"], 1.0],
+	"tower": [["tower-fall"], 1.0],
+	"building": [["building-fall"], 0.85],
+	"crown": [["crown"], 0.9],
+	"victory": [["victory"], 1.0],
+	"defeat": [["defeat"], 1.0],
+	"last-minute": [["last-minute"], 0.9],
 }
+## Музыка боя тише эффектов, чтобы не забивать удары.
+const MUSIC_DB := -9.0
 const VOICES := 12
 
 var enabled := true
@@ -33,7 +45,11 @@ var _next := 0
 var _last := {}
 
 
+var _music := AudioStreamPlayer.new()
+
+
 func _ready() -> void:
+	add_child(_music)
 	for i in VOICES:
 		var p := AudioStreamPlayer.new()
 		add_child(p)
@@ -56,5 +72,23 @@ func play(name: String) -> void:
 	_next = (_next + 1) % VOICES
 	p.stream = _streams[file]
 	p.volume_db = linear_to_db(float(MAP[name][1]) * 0.9)
-	p.pitch_scale = randf_range(0.93, 1.07)
+	# Мелодии не сдвигаем по высоте, удары — чуть-чуть, чтобы не звучали одинаково.
+	p.pitch_scale = 1.0 if name in ["crown", "victory", "defeat", "last-minute", "button", "no-mana"] else randf_range(0.93, 1.07)
 	p.play()
+
+
+## Музыка боя по кругу; on = false — плавно затихает.
+func music(on: bool) -> void:
+	if on and enabled:
+		if _music.stream == null:
+			var stream: AudioStreamMP3 = load("res://assets/sounds/music-battle.mp3")
+			stream.loop = true
+			_music.stream = stream
+		_music.volume_db = MUSIC_DB
+		if not _music.playing:
+			_music.play()
+	elif _music.playing:
+		var t := create_tween()
+		t.tween_property(_music, "volume_db", -40.0, 1.2)
+		t.tween_callback(_music.stop)
+

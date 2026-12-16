@@ -487,37 +487,105 @@ static func orb(color: Color, r: float) -> Node3D:
 	return n
 
 
-## Огненный шар мага в полёте: горячее ядро, оранжевое свечение и огненный хвост.
+## Огненный шар мага в полёте: огненная комета (как у руны, но меньше), ядро со свечением,
+## искры и тёплый свет, который скользит по земле вместе с шаром.
 static func mage_fireball() -> Node3D:
-	var n := orb(Color("#ff7a1a"), 0.38)
-	var flames := CPUParticles3D.new()
-	flames.amount = 18
-	flames.lifetime = 0.32
-	flames.local_coords = false
+	var n := Node3D.new()
+	var ball := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(5.5, 3)
+	mesh.center_offset.x = -1.5
+	ball.mesh = mesh
+	var flame := ShaderMaterial.new()
+	flame.shader = preload("res://render/fireball.gdshader")
+	flame.render_priority = 3
+	ball.material_override = flame
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ball.name = "Ball"
+	n.add_child(ball)
+	var halo := Sprite3D.new()
+	halo.texture = texture("glow")
+	halo.pixel_size = 1.6 / float(halo.texture.get_width())
+	var hm := sprite_material("glow", true).duplicate() as StandardMaterial3D
+	hm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	hm.vertex_color_use_as_albedo = false
+	hm.albedo_color = Color(1.0, 0.55, 0.15, 0.85)
+	halo.material_override = hm
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(halo)
+	var embers := CPUParticles3D.new()
+	embers.amount = 22
+	embers.lifetime = 0.45
+	embers.local_coords = false
 	var q := QuadMesh.new()
-	q.size = Vector2(0.55, 0.55)
-	flames.mesh = q
-	flames.material_override = sprite_material("fire", true)
-	flames.color_ramp = _ramp([Color("#fff3b0"), Color("#ff9a2a"), Color(0.8, 0.2, 0.05, 0.0)])
-	flames.gravity = Vector3.UP * 1.5
-	flames.initial_velocity_min = 0.2
-	flames.initial_velocity_max = 0.6
-	flames.spread = 180
-	var curve := Curve.new()
-	curve.add_point(Vector2(0, 1))
-	curve.add_point(Vector2(1, 0.2))
-	flames.scale_amount_curve = curve
-	flames.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	n.add_child(flames)
+	q.size = Vector2(0.13, 0.13)
+	embers.mesh = q
+	embers.material_override = sprite_material("glow", true)
+	embers.color_ramp = _ramp([Color("#fff1b0"), Color("#ff8a20"), Color(0.9, 0.25, 0.05, 0.0)])
+	embers.gravity = Vector3.UP * 2.0
+	embers.direction = Vector3.UP
+	embers.spread = 180
+	embers.initial_velocity_min = 0.6
+	embers.initial_velocity_max = 1.8
+	embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	embers.emission_sphere_radius = 0.22
+	embers.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(embers)
+	var light := OmniLight3D.new()
+	light.light_color = Color("#ff9a3a")
+	light.light_energy = 2.2
+	light.omni_range = 3.2
+	n.add_child(light)
 	return n
 
 
-## Попадание огненного шара мага: вспышка, небольшой огненный клуб, искры и кольцо.
+## Повернуть комету шара мага по скорости в плоскости камеры и оживить языки огня.
+static func aim_mage_fireball(node: Node3D, velocity: Vector3, time: float) -> void:
+	var ball: MeshInstance3D = node.get_node("Ball")
+	var view := node.get_viewport().get_camera_3d().global_basis
+	var v := view.inverse() * velocity
+	ball.global_basis = (view * Basis(Vector3.BACK, atan2(v.y, v.x))).scaled(Vector3.ONE * 0.42)
+	ball.set_instance_shader_parameter("progress", fmod(time * 1.6, 50.0))
+
+
+## Заряд на посохе мага перед броском: вспышка, кольцо и искры.
+static func mage_cast(parent: Node, pos: Vector3) -> void:
+	flash(parent, pos, Color("#ffb04a"), 1.5, 0.22, "glow")
+	sparks(parent, pos, Color("#ffc060"), 8, 2.5)
+
+
+## Попадание огненного шара мага: вспышка, огненный клуб, искры, кольцо на весь радиус
+## урона, вспышка света и подпалина на траве.
 static func mage_blast(parent: Node, pos: Vector3, radius: float) -> void:
-	flash(parent, pos + Vector3(0, 0.6, 0), Color("#ffb24a"), radius * 1.3, 0.12)
-	fireball(parent, pos, radius * 0.62)
-	sparks(parent, pos + Vector3(0, 0.3, 0), Color("#ffb347"), 10, 5.0)
-	ring(parent, pos, Color("#ffcf8a"), radius * 0.2, radius, 0.32, 0.85)
+	flash(parent, pos + Vector3(0, 0.6, 0), Color("#ffb24a"), radius * 1.4, 0.14)
+	fireball(parent, pos, radius * 0.55)
+	sparks(parent, pos + Vector3(0, 0.3, 0), Color("#ffb347"), 16, 6.0)
+	ring(parent, pos, Color("#ffcf8a"), radius * 0.25, radius, 0.36, 0.95)
+	smoke(parent, pos + Vector3(0, 0.4, 0), Color(0.35, 0.28, 0.25, 0.55), 6, 0.9, 1.1, radius * 0.4)
+	var light := OmniLight3D.new()
+	light.light_color = Color("#ffa040")
+	light.light_energy = 4.0
+	light.omni_range = radius * 2.6
+	light.position = pos + Vector3(0, 1.0, 0)
+	parent.add_child(light)
+	var lt := light.create_tween()
+	lt.tween_property(light, "light_energy", 0.0, 0.3)
+	lt.tween_callback(light.queue_free)
+	var scorch := MeshInstance3D.new()
+	var sq := QuadMesh.new()
+	sq.size = Vector2(radius * 1.1, radius * 1.1)
+	sq.orientation = PlaneMesh.FACE_Y
+	scorch.mesh = sq
+	var sm := ShaderMaterial.new()
+	sm.shader = preload("res://render/scorch.gdshader")
+	scorch.material_override = sm
+	scorch.position = pos + Vector3(0, 0.025, 0)
+	scorch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(scorch)
+	var st := scorch.create_tween()
+	st.tween_interval(1.2)
+	st.tween_method(func(v): sm.set_shader_parameter("fade", v), 1.0, 0.0, 1.0)
+	st.tween_callback(scorch.queue_free)
 
 
 ## Прицел руны: круг на земле и огненный шар, падающий за время задержки.

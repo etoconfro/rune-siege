@@ -114,7 +114,7 @@
       "damage": 115,
       "attackRadius": 4.5,
       "projectileSpeed": 14,
-      "splashRadius": 1.5,
+      "splashRadius": 2,
       "aggroRadius": 6,
       "cooldownTicks": 32,
       "radius": 0.65,
