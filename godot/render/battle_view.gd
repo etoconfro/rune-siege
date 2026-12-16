@@ -169,7 +169,6 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 			actor.setup(u)
 			_actors[u.id] = actor
 			if u.member == 0:
-				Fx.summon(self, ArenaGrid.sim_to_world(u.pos), SIDE_SHOT[u.side], 1.4 if u.card["id"] == "rat-pack" else 1.1)
 				sound.emit("spawn-" + u.card["id"])
 		var from: SimPos = _prev.get(u.id, u.pos)
 		var p := SimPos.new(lerpf(from.x, u.pos.x, alpha), lerpf(from.y, u.pos.y, alpha))
@@ -178,7 +177,7 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 		var face: Vector3 = world + Vector3(u.pos.x - from.x, 0, -(u.pos.y - from.y)) * 10.0
 		if not moving and _faces.has(u.id):
 			face = ArenaGrid.sim_to_world(_faces[u.id])
-		actor.sync(u, world, moving, face, delta, now)
+		actor.sync(u, world, moving, face, delta, now - 1, alpha)
 	for id in _actors.keys():
 		if not alive.has(id):
 			var a: UnitActor = _actors[id]

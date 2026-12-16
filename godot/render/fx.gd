@@ -119,6 +119,7 @@ static func burst(parent: Node, pos: Vector3, color: Color, amount: int, size: f
 static func dust(parent: Node, pos: Vector3, size: float) -> void:
 	var tan := Color("#d9c7a0")
 	var p := sprites(parent, pos + Vector3(0, 0.25, 0), "soft", false, [Color(tan, 0.0), Color(tan, 0.85), Color(tan, 0)], int(10 + 8 * size), 0.9 * size, 1.1)
+	p.color_ramp.offsets = PackedFloat32Array([0.0, 0.075, 1.0])
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
 	p.emission_ring_axis = Vector3.UP
 	p.emission_ring_radius = size

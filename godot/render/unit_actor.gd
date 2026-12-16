@@ -26,6 +26,8 @@ var _spec: Dictionary
 var _model: Node3D
 var _anim: AnimationPlayer
 var _griffin: GriffinModel
+var _ring: MeshInstance3D
+var _landed := false
 var _bar: MeshInstance3D
 var _ready_at := 0
 var _attacking := false
@@ -78,6 +80,7 @@ func setup(u: Fighter, preview_only := false) -> void:
 		return
 	var ring_size: float = (_spec.get("ring", 0.78)) * UNIT_SIZE * 2.0
 	var ring := MeshInstance3D.new()
+	_ring = ring
 	var q := QuadMesh.new()
 	q.size = Vector2(ring_size, ring_size)
 	q.orientation = PlaneMesh.FACE_Y
@@ -139,7 +142,7 @@ func _play(name: String, once_duration := 0.0) -> void:
 
 
 ## Каждый кадр: позиция (уже сглаженная), движение и атака из симуляции.
-func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: float, now_tick: int) -> void:
+func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: float, now_tick: int, fraction := 0.0) -> void:
 	position = world
 	var dir := face_to - world
 	dir.y = 0
@@ -155,8 +158,8 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 		Toon.flash(_model, _flash)
 	_bar.visible = u.hp < u.max_hp
 	_bar.set_instance_shader_parameter("fill", u.hp / u.max_hp)
-	var deploying := now_tick < u.deploy_until
-	scale = Vector3.ONE * (lerpf(0.4, 1.0, 1.0 - float(u.deploy_until - now_tick) / maxf(1.0, u.deploy_ticks)) if deploying else 1.0)
+	if not _landed or now_tick <= u.deploy_until:
+		_arrive(u, now_tick + fraction)
 	if _griffin:
 		_griffin.animate(delta, moving, u.ready_at > _ready_at)
 		_ready_at = u.ready_at
@@ -172,7 +175,39 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 			_anim.speed_scale = clampf(u.speed / _spec["walk_speed"], 0.5, 2.0)
 
 
+## Сначала падает только модель. Круг и полоска остаются на своих местах.
+func _arrive(u: Fighter, tick: float) -> void:
+	var remaining := maxf(0.0, u.deploy_until - tick)
+	var age := (u.deploy_ticks - remaining) / SimCore.TICK_RATE
+	var flight := 0.20 if card_id != "stone-golem" else 0.26
+	var altitude := GriffinModel.ALTITUDE if _griffin else 0.0
+	_ring.set_instance_shader_parameter("ready", 1.0 - remaining / maxf(1, u.deploy_ticks))
+	if remaining == 0 or age > flight + 0.24:
+		_model.position.y = altitude
+		_model.scale = Vector3.ONE
+		_landed = true
+		return
+	var fall := clampf(age / flight, 0, 1)
+	var height := minf(2.8, _height * 1.05)
+	_model.position.y = altitude + (1.0 - fall * fall) * height
+	var impact := age - flight
+	if impact < 0:
+		_model.scale = Vector3(0.96, 1.08, 0.96)
+		return
+	if not _landed:
+		_landed = true
+		var radius := clampf(u.radius * 1.35, 0.5, 1.5)
+		Fx.dust(get_parent(), position, radius)
+		if u.member == 0:
+			Fx.summon(get_parent(), position, SIDE_COLOR[side], maxf(radius, 1.1))
+	var squash := 0.23 * sin(impact * 35) * exp(-13 * impact)
+	_model.scale = Vector3(1.0 + squash, 1.0 - 1.6 * squash, 1.0 + squash)
+
+
 func die() -> void:
+	_ring.hide()
+	_model.scale = Vector3.ONE
+	_model.position.y = GriffinModel.ALTITUDE if _griffin else 0.0
 	dead = true
 	_bar.visible = false
 	if _griffin:

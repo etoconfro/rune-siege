@@ -43,6 +43,7 @@ func _init() -> void:
 			await process_frame
 		await _save("place-%s.png" % id)
 	arena.placement.select({}, "player")
+	await _arrival()
 	await _fire()
 	arena.queue_free()
 	await process_frame
@@ -165,3 +166,22 @@ func _fire() -> void:
 	Fx.explosion(arena, pos, radius)
 	await create_timer(0.17).timeout
 	await _save("blast.png")
+
+
+func _arrival() -> void:
+	_camera(Vector3(0, 1.4, 5), 5.5)
+	var stage := Node3D.new()
+	arena.add_child(stage)
+	var f := Fighter.unit(Cards.by_id("rune-guard"), 1, "enemy", 0, SimPos.new(0, -5))
+	f.deploy_ticks = SimCore.TICK_RATE
+	f.deploy_until = f.deploy_ticks
+	var actor := UnitActor.new()
+	stage.add_child(actor)
+	actor.setup(f)
+	var world := ArenaGrid.sim_to_world(f.pos)
+	for frame in 16:
+		actor.sync(f, world, false, world, 1.0 / 60, frame / 3, (frame % 3) / 3.0)
+		await process_frame
+		if frame == 4 or frame == 15:
+			await _save("arrival-%d.png" % frame)
+	stage.queue_free()
