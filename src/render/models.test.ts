@@ -12,7 +12,7 @@ import { ArenaGrid, cellCenter } from "../shared/grid";
 import { cards } from "../sim/cards";
 import { Simulation } from "../sim/units";
 import { Actor } from "./models";
-import { facing, targetPosition } from "./facing";
+import { facing } from "./facing";
 
 it("смотрит вдоль движения и сохраняет поворот при остановке", () => {
   const center = { x: 0, y: 0 };
@@ -35,8 +35,11 @@ it("арбалетчик разворачивается к цели через �
   });
   sim.tick(commands);
   const [a, b] = sim.units;
-  expect(targetPosition(a!, sim.units, sim.towers, [])).toEqual(b!.pos);
-  expect(targetPosition(b!, sim.units, sim.towers, [])).toEqual(a!.pos);
+  for (let i = 0; i < a!.deployUntil; i++) sim.tick();
+  expect(sim.projectiles.map((shot) => [shot.source.id, shot.target.id])).toEqual([
+    [a!.id, b!.id],
+    [b!.id, a!.id],
+  ]);
 });
 
 function model() {

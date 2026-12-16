@@ -307,6 +307,10 @@ try {
           : "Сюда нельзя — карта встанет в ближайшую клетку";
   });
 
+  canvas.addEventListener("pointerup", (event) => {
+    if (!dragging && !match.result && event.button === 0)
+      view.inspectBuilding(event.clientX, event.clientY, sim.buildings);
+  });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
   const step = 1000 / TICK_RATE;
   let last = performance.now();
@@ -317,8 +321,8 @@ try {
     if (elapsed >= step) {
       while (elapsed >= step && !match.result) {
         pending.push(...bot.decide(botState(sim, bot.side)));
-        view.beforeTick(sim.units, sim.towers, sim.buildings, sim.tickNumber);
         sim.tick(pending);
+        view.afterTick(sim.tickNumber, sim.combatEvents);
         pending.length = 0;
         elapsed -= step;
       }

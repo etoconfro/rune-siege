@@ -102,9 +102,10 @@ export class Recoil {
   private falling = false;
   private landed = false;
 
-  launch(now: number, dx: number, dz: number, radius: number, fire: boolean, high: boolean) {
-    const power = (fire ? 2.35 : 2.1) * (1 - (0.25 * Math.hypot(dx, dz)) / radius);
-    this.kick(now, dx, dz, high ? power : power * 0.09, high);
+  blast(now: number, dx: number, dz: number, id: string, calm: boolean) {
+    const distance =
+      id === "rat-pack" ? 1.5 : id === "crossbowman" ? 1.4 : id === "stone-golem" ? 0.14 : 1.1;
+    this.kick(now, dx, dz, calm ? distance * 0.1 : distance, !calm && id !== "stone-golem");
   }
 
   kick(now: number, dx: number, dz: number, distance: number, high: boolean, lethal = false) {

@@ -1,15 +1,16 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { SeededRandom } from "../sim/core";
+import { SeededRandom, TICK_RATE } from "../sim/core";
 import type { RiverShape } from "./terrain";
 import {
+  fireTexture,
   glowTexture,
   puffTexture,
   markTexture,
   haloTexture,
   tailTexture,
+  windTexture,
   blastTexture,
-  crackTexture,
 } from "./fxTextures";
 
 /**
@@ -381,18 +382,20 @@ interface Rune {
 
 const WHITE = new THREE.Color(1, 1, 1);
 
-export type ProjectileKind = "bolt" | "arrow" | "orb" | "rune";
+export type ProjectileKind = "bolt" | "arrow" | "orb" | "rune" | "wind";
 
 interface Flight {
   kind: ProjectileKind;
   from: THREE.Vector3;
   to: THREE.Vector3;
+  /** Начало и длительность полёта в тиках. */
   start: number;
   duration: number;
+  previous: THREE.Vector3;
   arc: number;
   trail: number;
   color: THREE.Color;
-  onHit?: () => void;
+  follow?: () => THREE.Vector3 | undefined;
 }
 
 interface Meteor {
@@ -417,7 +420,6 @@ export class Effects {
   private readonly debrisPool: Particles;
   private readonly rings: Decals;
   private readonly waves: Decals;
-  private readonly cracks: Decals;
   private readonly shadows: THREE.InstancedMesh;
   private readonly scorches: Marks;
   private readonly footprints: Marks;
@@ -426,6 +428,7 @@ export class Effects {
   private readonly orbs: THREE.InstancedMesh;
   /** Ореол вокруг магических зарядов и хвост-комета за каждым снарядом. */
   private readonly halos: THREE.InstancedMesh;
+  private readonly winds: THREE.InstancedMesh;
   private readonly tails: THREE.InstancedMesh;
   private readonly basis = new THREE.Matrix4();
   private readonly axisX = new THREE.Vector3();
@@ -439,6 +442,7 @@ export class Effects {
     to: new THREE.Vector3(),
     start: 0,
     duration: 0,
+    previous: new THREE.Vector3(),
     arc: 0,
     trail: 0,
     color: new THREE.Color(),
@@ -514,7 +518,6 @@ export class Effects {
     );
     this.debrisPool.mesh.castShadow = true;
     this.rings = new Decals(scene, new THREE.RingGeometry(0.82, 1, 48), 28, true, 0.09);
-    this.cracks = new Decals(scene, new THREE.PlaneGeometry(2, 2), 6, false, 0.052, crackTexture());
     this.waves = new Decals(scene, new THREE.PlaneGeometry(2, 2), 6, true, 0.1, blastTexture());
     this.scorches = new Marks(scene, false, 12, 7800);
     this.footprints = new Marks(scene, true, 36, 4800);
@@ -572,6 +575,12 @@ export class Effects {
       this.freeFlights.length,
     );
     this.tails.setColorAt(0, WHITE);
+    this.winds = new THREE.InstancedMesh(
+      this.tails.geometry,
+      glowing(windTexture()),
+      this.freeFlights.length,
+    );
+    this.winds.renderOrder = 4;
     for (const m of [this.halos, this.tails]) m.renderOrder = 3;
     // Цвет у каждого заряда свой: заводим буфер цветов до первой отрисовки.
     this.orbs.setColorAt(0, WHITE);
@@ -585,7 +594,7 @@ export class Effects {
       }),
       this.freeFlights.length,
     );
-    for (const m of [this.bolts, this.orbs, this.halos, this.tails, this.shadows]) {
+    for (const m of [this.bolts, this.orbs, this.halos, this.tails, this.winds, this.shadows]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
       m.count = 0;
@@ -645,26 +654,24 @@ export class Effects {
     kind: ProjectileKind,
     from: THREE.Vector3,
     to: THREE.Vector3,
-    now: number,
-    onHit?: () => void,
-    color: THREE.ColorRepresentation = kind === "orb" ? 0xffc860 : 0xffe6a8,
+    firedAt: number,
+    impactAt: number,
+    color: THREE.ColorRepresentation,
+    follow: () => THREE.Vector3 | undefined,
   ) {
     const distance = from.distanceTo(to);
-    const speed = kind === "orb" ? 16 : kind === "rune" ? 21 : kind === "arrow" ? 24 : 22;
     const f = this.freeFlights.pop();
-    if (!f) {
-      onHit?.();
-      return;
-    }
+    if (!f) return;
     f.kind = kind;
     f.from.copy(from);
+    f.previous.copy(from);
     f.to.copy(to);
-    f.start = now;
-    f.duration = Math.max(180, (distance / speed) * 1000);
+    f.start = firedAt;
+    f.duration = impactAt - firedAt;
     f.trail = 0;
-    f.arc = Math.min(3.8, 0.6 + distance * (kind === "orb" ? 0.52 : kind === "rune" ? 0.42 : 0.34));
+    f.arc = kind === "bolt" || kind === "arrow" ? Math.min(0.3, distance * 0.045) : 0;
+    f.follow = follow;
     f.color.set(color);
-    f.onHit = onHit;
     this.flights.push(f);
   }
 
@@ -672,41 +679,48 @@ export class Effects {
     return out.lerpVectors(f.from, f.to, t).setY(out.y + f.arc * 4 * t * (1 - t));
   }
 
-  private updateFlights(now: number) {
+  private updateFlights(now: number, tick: number) {
     let bolts = 0,
       orbs = 0,
       halos = 0,
       tails = 0,
+      winds = 0,
       shadows = 0;
     this.camera.getWorldDirection(this.toCamera).negate();
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const f = this.flights[i]!;
-      const t = Math.max(0, now - f.start) / f.duration;
-      if (t >= 1) {
+      const target = f.follow?.();
+      if (target) f.to.copy(target);
+      const t = Math.max(0, tick - f.start) / f.duration;
+      if (!target || t >= 1) {
         const last = this.flights.pop()!;
         if (i < this.flights.length) this.flights[i] = last;
-        f.onHit?.();
-        f.onHit = undefined;
+        f.follow = undefined;
         this.freeFlights.push(f);
         continue;
       }
       const p = this.flightPoint(f, t, this.tmp);
-      const ahead = this.flightPoint(f, Math.min(1, t + 0.05), this.tmp2);
+      // Один вектор для носа и хвоста, с учётом движения цели между кадрами.
+      const dir = this.heading.subVectors(p, f.previous);
+      if (dir.lengthSq() < 1e-8) {
+        dir.subVectors(f.to, f.from);
+        dir.y += 4 * f.arc * (1 - 2 * t);
+      }
+      f.previous.copy(p);
       const d = this.dummy;
-      const magic = f.kind === "orb" || f.kind === "rune";
+      const wind = f.kind === "wind";
+      const magic = wind || f.kind === "orb" || f.kind === "rune";
       d.position.set(p.x, 0.075, p.z);
-      d.rotation.set(0, Math.atan2(f.to.x - f.from.x, f.to.z - f.from.z), 0);
+      d.rotation.set(0, Math.atan2(dir.x, dir.z), 0);
       d.scale.set(magic ? 0.34 : 0.19, 1, magic ? 0.4 : 0.58);
       d.updateMatrix();
       this.shadows.setMatrixAt(shadows++, d.matrix);
       d.position.copy(p);
-      d.lookAt(ahead);
-      // Направление запоминаем до искорок: они переиспользуют tmp2 (там лежит ahead).
-      const dir = this.heading.subVectors(ahead, p);
+      d.lookAt(this.tmp2.copy(p).add(dir));
       // Редкие искорки вдоль пути у магических зарядов; основной след — хвост-комета.
       if (!this.calm && magic) {
         for (; f.trail <= t; f.trail += 1 / 14) {
-          const life = 0.3 - ((t - f.trail) * f.duration) / 1000;
+          const life = 0.3 - ((t - f.trail) * f.duration) / TICK_RATE;
           if (life > 0)
             this.glow.spawn(
               this.flightPoint(f, f.trail, this.tmp2),
@@ -719,7 +733,7 @@ export class Effects {
         }
       }
       const rune = f.kind === "rune";
-      const orb = f.kind === "orb";
+
       // Хвост вдоль скорости, развёрнут плоскостью к камере.
       if (tails < this.tails.instanceMatrix.count) {
         if (dir.lengthSq() > 1e-8) {
@@ -730,36 +744,45 @@ export class Effects {
             this.axisZ.crossVectors(this.axisX, dir);
             // Хвост растёт в начале полёта, чтобы не торчать из башни или арбалета.
             const grow = Math.min(1, t * 6);
-            const length = (magic ? (rune ? 2.4 : 2.1) : 1.6) * grow;
-            const width = magic ? (rune ? 0.85 : 0.95) : 0.22;
+            const length = Math.min(
+              p.distanceTo(f.from),
+              (wind ? 3.2 : rune ? 2.4 : magic ? 2.1 : 2.65) * grow,
+            );
+            const width = wind ? 1.62 : magic ? (rune ? 0.85 : 0.95) : 0.22;
             this.basis.makeBasis(
               this.axisX.multiplyScalar(width),
               dir.multiplyScalar(length),
               this.axisZ,
             );
             this.basis.setPosition(p);
-            this.tails.setMatrixAt(tails, this.basis);
-            this.tails.setColorAt(tails++, magic ? f.color : this.tint.setRGB(1, 0.95, 0.8));
+            if (wind) this.winds.setMatrixAt(winds++, this.basis);
+            else {
+              this.tails.setMatrixAt(tails, this.basis);
+              this.tails.setColorAt(tails++, magic ? f.color : this.tint.setRGB(1, 0.95, 0.8));
+            }
           }
         }
       }
       if (magic) {
         const pulse = 1 + 0.12 * Math.sin(now / 45);
-        d.scale.setScalar((rune ? 1.35 : orb ? 1.6 : 1.4) * pulse);
+        d.scale.setScalar((wind ? 2.3 : rune ? 1.35 : 1.6) * pulse);
         d.updateMatrix();
         if (orbs < this.orbs.instanceMatrix.count) {
-          this.orbs.setColorAt(orbs, this.tint.copy(f.color).lerp(WHITE, 0.3));
+          this.orbs.setColorAt(orbs, this.tint.copy(f.color).lerp(WHITE, wind ? 0.08 : 0.3));
           this.orbs.setMatrixAt(orbs++, d.matrix);
         }
         if (halos < this.halos.instanceMatrix.count) {
           d.quaternion.copy(this.camera.quaternion);
-          d.scale.setScalar((rune ? 2.1 : 2.4) * pulse);
+          d.scale.setScalar((wind ? 3.25 : rune ? 2.1 : 2.4) * pulse);
           d.updateMatrix();
           this.halos.setColorAt(halos, this.tint.copy(f.color).multiplyScalar(1.1));
           this.halos.setMatrixAt(halos++, d.matrix);
         }
       } else {
-        d.scale.setScalar(f.kind === "arrow" ? 2.9 : 2.7);
+        // Точка полёта — нос стрелы. Древко остаётся позади.
+        const scale = Math.min(f.kind === "arrow" ? 2.2 : 2, p.distanceTo(f.from));
+        d.scale.setScalar(scale);
+        d.translateZ(-0.61 * scale);
         d.updateMatrix();
         if (bolts < this.bolts.instanceMatrix.count) this.bolts.setMatrixAt(bolts++, d.matrix);
       }
@@ -769,8 +792,9 @@ export class Effects {
     this.bolts.count = bolts;
     this.orbs.count = orbs;
     this.halos.count = halos;
+    this.winds.count = winds;
     this.tails.count = tails;
-    for (const m of [this.bolts, this.orbs, this.halos, this.tails]) {
+    for (const m of [this.bolts, this.orbs, this.halos, this.tails, this.winds]) {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
@@ -841,7 +865,7 @@ export class Effects {
     rune.radius = radius * 1.15;
   }
 
-  /** Пыль из-под ног идущего бойца. heavy — тяжёлый шаг голема с кольцом по земле. */
+  /** Пыль из-под ног идущего бойца. heavy — шаг голема со следом на земле. */
   footstep(
     pos: THREE.Vector3,
     size: number,
@@ -851,16 +875,6 @@ export class Effects {
     foot: number,
     river: RiverShape,
   ) {
-    if (heavy) {
-      this.shake(0.34);
-      const at = this.tmp3.set(
-        pos.x + Math.cos(yaw) * foot * 0.52,
-        0,
-        pos.z - Math.sin(yaw) * foot * 0.52,
-      );
-      this.debris(at, 4, 0.65, 0x987356, true);
-      this.dust(at, 5, 0.95);
-    }
     const near = Math.abs(pos.z - river.center);
     if (near < river.half + 0.45) {
       const bridge = river.bridges.find((b) => pos.x >= b.x0 && pos.x <= b.x1);
@@ -891,7 +905,7 @@ export class Effects {
         yaw,
         now,
       );
-    for (let i = 0; i < (heavy ? 5 : 2); i++) {
+    for (let i = 0; i < (heavy ? 3 : 2); i++) {
       const a = rand(0, Math.PI * 2);
       const p = this.tmp.set(
         pos.x + Math.cos(a) * 0.15 * size,
@@ -904,7 +918,6 @@ export class Effects {
         grow: 1.2,
       });
     }
-    if (heavy) this.rings.show(pos, 0xe8d8b0, 0.32, 380, 0.3, 1.1, now);
   }
 
   /** Укус: две короткие сходящиеся засечки вместо круглой вспышки. */
@@ -1049,12 +1062,9 @@ export class Effects {
     }
   }
 
-  slam(pos: THREE.Vector3, now: number) {
-    this.cracks.show(pos, 0xffffff, 1, 1450, 1.6, 3.95, now);
-    this.shockwave(pos, 3.5, now, 0xffce78);
-    this.dustRing(pos, 0.84, 3.2);
-    this.debris(pos, 12, 1.5, 0x948879, true);
-    this.shake(0.52);
+  slam(pos: THREE.Vector3) {
+    this.puff(pos, 4, 0xd9c9aa);
+    this.debris(pos, 2, 0.5, 0x948879, true);
   }
 
   /** Выброс по окружности с торможением и оседанием к земле. */
@@ -1102,7 +1112,7 @@ export class Effects {
   }
 
   /** Взрыв: вспышка, огонь, дым, кольцо, свет и тряска. */
-  explosion(pos: THREE.Vector3, radius: number, now: number, shake = 0.56) {
+  explosion(pos: THREE.Vector3, radius: number, now: number, collapseShake?: number) {
     const center = this.tmp3.copy(pos).setY(0.42);
     const calm = this.calm;
     // Середину быстро освобождаем: огонь и пыль расходятся вдоль земли.
@@ -1124,15 +1134,26 @@ export class Effects {
       this.smokePool.spawn(
         p,
         this.tmp2.set(x * radius * 1.75, rand(0.6, 1.5), z * radius * 1.75),
-        i % 2 ? 0x928478 : 0xb5a18e,
+        i % 2 ? 0x66515a : 0xa98c79,
         rand(0.72, 1.3),
-        rand(0.32, 0.48),
-        { drag: 2, gravity: 2, grow: 0.55 },
+        rand(0.38, 0.65),
+        { drag: 2, gravity: 2, grow: 0.82 },
       );
     }
-    this.waves.show(pos, 0xffffff, calm ? 0.18 : 1, 900, radius * 0.35, radius * 3.05, now);
+    const spell = collapseShake === undefined;
+    this.waves.show(
+      pos,
+      0xffffff,
+      calm ? 0.18 : 1,
+      spell ? 620 : 900,
+      radius * 0.35,
+      radius * (spell ? 1.46 : 3.05),
+      now,
+    );
     if (calm) return;
-    this.rings.show(pos, 0xffb239, 0.9, 690, radius * 0.12, radius * 1.66, now);
+    if (spell)
+      this.glow.spawn(center, this.tmp2.set(0, 0, 0), 0xffe885, 0.19, radius * 2.2, { grow: -0.7 });
+    this.rings.show(pos, 0xffb239, 0.9, 690, radius * 0.12, radius * (spell ? 1.12 : 1.66), now);
     for (let i = 0; i < 32; i++) {
       const a = i * 2.4;
       const speed = rand(6.5, 13.5);
@@ -1145,7 +1166,7 @@ export class Effects {
     this.flash.position.set(pos.x, 1.6, pos.z);
     this.flashStart = now;
     this.flashPower = 29 * Math.min(2, radius / 2);
-    this.shake(shake);
+    this.shake(collapseShake ?? 0.42);
   }
 
   /** Обломки башни. */
@@ -1194,32 +1215,23 @@ export class Effects {
 
   private meteorMesh() {
     const group = new THREE.Group();
-    const glowMat = (color: number, opacity: number) =>
+    const flame = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.45, 3.45).translate(0, 0.82, 0),
       new THREE.MeshBasicMaterial({
-        color,
+        map: fireTexture(),
         transparent: true,
-        opacity,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      });
-    // Плотное раскалённое ядро; языки пламени и хвост рисуются частицами в updateMeteors.
-    // Мультяшный шар: жёлтое ядро, оранжевая оболочка и тёмно-красный контур.
-    const solid = (r: number, color: number, side: THREE.Side = THREE.FrontSide) =>
-      new THREE.Mesh(
-        new THREE.IcosahedronGeometry(r, 2),
-        new THREE.MeshBasicMaterial({ color, side }),
-      );
-    group.add(solid(0.5, 0xffe27a));
-    group.add(solid(0.66, 0xff7a1c, THREE.BackSide));
-    group.add(solid(0.74, 0x6a1606, THREE.BackSide));
-    group.add(new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), glowMat(0xb83c0c, 0.35)));
-    group.scale.setScalar(1.35);
+        toneMapped: false,
+      }),
+    );
+    flame.renderOrder = 6;
+    group.add(flame);
     this.scene.add(group);
     return group;
   }
 
   /** Огненный шар падает с неба и долетает до точки ровно к моменту взрыва. */
-  fireball(target: THREE.Vector3, now: number, durationMs: number) {
+  fireball(target: THREE.Vector3, impactAt: number, duration: number) {
     const m = this.meteorPool.pop() ?? {
       group: this.meteorMesh(),
       from: new THREE.Vector3(),
@@ -1228,23 +1240,28 @@ export class Effects {
       duration: 0,
     };
     m.group.visible = true;
-    m.start = now;
-    m.duration = Math.max(50, durationMs);
+    m.start = impactAt - duration;
+    m.duration = duration;
     m.to.copy(target).setY(0.4);
-    m.from.copy(m.to).add(this.tmp.set(-3.5, 15, 6));
+    m.from.copy(m.to).add(this.tmp.set(-5.5, 14, -4));
     m.group.position.copy(m.from);
     this.meteors.push(m);
   }
 
-  private updateMeteors(now: number) {
+  private updateMeteors(tick: number) {
     for (let i = this.meteors.length - 1; i >= 0; i--) {
       const m = this.meteors[i]!;
-      const t = Math.min(1, (now - m.start) / m.duration);
+      const t = Math.min(1, (tick - m.start) / m.duration);
       // Разгон к земле: сначала медленно, потом быстро.
       const e = t * t;
       m.group.position.lerpVectors(m.from, m.to, e);
-      m.group.rotation.x += 0.2;
-      m.group.rotation.y += 0.13;
+      // Поворачиваем пламя по проекции траектории на экран.
+      const tail = this.tmp
+        .subVectors(m.from, m.to)
+        .transformDirection(this.camera.matrixWorldInverse);
+      m.group.quaternion.copy(this.camera.quaternion);
+      m.group.rotateZ(Math.atan2(-tail.x, tail.y));
+      m.group.scale.setScalar(this.calm ? 1 : 1 + 0.045 * Math.sin(t * 43));
       const p = m.group.position;
       // Ореол шара и хвост из плотных огненных клубов: жёлтые у шара, дальше красные.
       if (!this.calm) this.glow.spawn(p, this.tmp2.set(0, 0, 0), 0xa8400c, 0.05, 1.8);
@@ -1253,7 +1270,8 @@ export class Effects {
         const v = this.tmp2.set(rand(-0.5, 0.5), rand(-0.2, 0.5), rand(-0.5, 0.5));
         v.addScaledVector(back, rand(3, 6));
         const color = k === 0 ? 0xffd25a : k === 1 ? 0xff8a24 : 0xe0461a;
-        this.smokePool.spawn(p, v, color, rand(0.3, 0.5), rand(0.75, 1.05), { drag: 4 });
+        const puff = this.tmp.copy(p).addScaledVector(back, 0.85 + k * 0.92);
+        this.smokePool.spawn(puff, v, color, 0.29, 1.45 - k * 0.26, { drag: 4, grow: -0.6 });
       }
       for (let k = 0; k < (this.calm ? 1 : 3); k++) {
         const v = this.tmp2.set(rand(-1, 1), rand(-0.5, 1), rand(-1, 1));
@@ -1325,16 +1343,15 @@ export class Effects {
 
   // ---------- Кадр ----------
 
-  update(dt: number, now: number) {
-    this.updateFlights(now);
-    this.updateMeteors(now);
+  update(dt: number, now: number, tick: number) {
+    this.updateFlights(now, tick);
+    this.updateMeteors(tick);
     (this.glow.mesh.material as THREE.Material).opacity = this.calm ? 0.18 : 1;
     this.glow.update(dt);
     this.smokePool.update(dt);
     this.debrisPool.update(dt);
     this.rings.update(now, this.calm);
     this.waves.update(now, this.calm);
-    this.cracks.update(now, false);
     this.scorches.update(now);
     this.footprints.update(now);
     this.shards.update(dt);

@@ -156,30 +156,6 @@ export function blastTexture() {
   });
 }
 
-/** Расходящиеся трещины с освещённым краем под кулаком голема. */
-export function crackTexture() {
-  return canvas(256, (g, c) => {
-    g.translate(c, c);
-    g.lineJoin = "bevel";
-    for (let i = 0; i < 11; i++) {
-      g.rotate(2.4);
-      const path = new Path2D();
-      path.moveTo(15, -3);
-      path.lineTo(57, 8);
-      path.lineTo(65, -3);
-      path.lineTo(108 + 18 * Math.sin(i * 7), 6);
-      path.lineTo(67, 2);
-      path.lineTo(58, 17);
-      path.closePath();
-      g.strokeStyle = "#ffc569";
-      g.lineWidth = 3;
-      g.stroke(path);
-      g.fillStyle = "#2d180d";
-      g.fill(path);
-    }
-  });
-}
-
 /** Мягкий круглый ореол без лучей — вокруг магических зарядов. */
 export function haloTexture() {
   return canvas(64, (g, c) => {
@@ -214,5 +190,56 @@ export function tailTexture() {
       }
     }
     g.putImageData(image, 0, 0);
+  });
+}
+
+/** Шар в нижней трети, языки направлены против полёта. */
+export function fireTexture() {
+  return canvas(256, (g) => {
+    g.lineJoin = "round";
+    const flame = new Path2D(
+      "M128 245 C65 245 37 182 70 122 Q76 142 91 147 C68 91 122 80 95 10 Q162 55 149 114 Q173 104 177 71 C179 121 205 134 199 182 Q190 244 128 245Z",
+    );
+    g.lineWidth = 13;
+    g.strokeStyle = "#641a10";
+    g.stroke(flame);
+    const fire = g.createLinearGradient(0, 50, 0, 244);
+    fire.addColorStop(0, "#f63b0b");
+    fire.addColorStop(0.66, "#ff9414");
+    fire.addColorStop(1, "#ec480a");
+    g.fillStyle = fire;
+    g.fill(flame);
+    g.fillStyle = "#ffdf32";
+    g.fill(
+      new Path2D(
+        "M128 232 C84 230 73 186 99 158 L109 172 Q103 141 133 99 Q127 142 151 155 L164 134 C199 208 160 232 128 232Z",
+      ),
+    );
+    g.fillStyle = "#fffde3";
+    g.beginPath();
+    g.arc(128, 189, 34, 0, Math.PI * 2);
+    g.fill();
+  });
+}
+
+/** Белые завитки на бирюзовой струе, начало у головы снаряда. */
+export function windTexture() {
+  return canvas(256, (g) => {
+    const fade = g.createLinearGradient(0, 0, 0, 256);
+    fade.addColorStop(0, "#00cabf");
+    fade.addColorStop(0.62, "#00e7d9b0");
+    fade.addColorStop(1, "#00c9e000");
+    g.fillStyle = fade;
+    g.fill(new Path2D("M42 0 Q4 72 158 152 Q193 177 90 256 Q261 197 203 116 Q151 65 219 0Z"));
+    g.lineCap = "round";
+    g.strokeStyle = "#f7ffff";
+    g.lineWidth = 11;
+    g.stroke(
+      new Path2D(
+        "M34 23 C-12 104 239 88 215 38 C199 17 158 43 189 52 M219 71 C219 132 57 100 60 167 C61 206 149 181 124 154 Q102 140 95 158",
+      ),
+    );
+    g.lineWidth = 6;
+    g.stroke(new Path2D("M26 79 C57 130 254 131 190 206 Q171 226 137 238"));
   });
 }
