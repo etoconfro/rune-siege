@@ -134,3 +134,48 @@
 
 Важно: делай всех пятерых в **одном** генераторе и с одним и тем же хвостом промпта —
 тогда пропорции, свет и текстуры совпадут.
+
+## Обложки карт: единый кадр
+
+Старые обложки скомпонованы по-разному: голем и грифон срезаны краем, крысы сбились вверх,
+головы наклонены. Карта в руке выше квадрата, игра срезает ~9% слева и справа, а низ
+закрывает самоцвет стоимости. Поэтому у всех обложек одни правила кадра.
+
+Генерировать квадрат 1024×1024, затем уменьшить до 320×320 и сохранить как
+`public/cards/<id>.webp`. Сначала общие правила, потом строка персонажа.
+
+**Общие правила:**
+
+> Square 1:1 card portrait, perfectly centered composition, character facing the viewer in a
+> slight 3/4 turn, head upright and level (not tilted), eyes at about 40% from the top. Bust
+> framing from mid-chest up. The whole character including weapons, wings and ears fits inside
+> the central 75% of the width with clear empty margin on the left and right; nothing touches
+> or is cut by the edges. The bottom 20% of the image is only background (it will be covered
+> by a cost gem). Simple smooth radial-gradient background, lighter behind the head, darker at
+> the corners, no scenery. Stylized cartoon 3D render, vibrant saturated colors, soft studio
+> lighting, chunky proportions, thick clean silhouette, high detail, mobile game card art,
+> original fantasy design, no text, no frame, no watermark.
+
+- **rune-guard:** A young cheerful knight with brown hair and a confident smile, steel helmet
+  with a blue plume, blue tabard with a small golden rune star on the chest, round shield held
+  low at his side, sword hilt over the shoulder. Background deep royal blue.
+- **crossbowman:** A young red-haired ranger woman with green eyes and a sly smile, green
+  hood, blue scarf, brown leather armor, a small wooden crossbow held upright beside her face.
+  Background warm maroon to violet.
+- **stone-golem:** A massive friendly-menacing stone golem made of chunky blue-grey blocks
+  with moss on the head and shoulders, glowing cyan eyes, both huge fists raised in front of
+  the chest and fully visible inside the frame. Head and shoulders centered, the whole head
+  visible. Background dark slate blue.
+- **rat-pack:** A pack of four mischievous cartoon rats grouped tightly together in the
+  center: one big brown rat in front with buck teeth and a grin, three smaller rats peeking
+  from behind its shoulders (one with goggles, one with a red bandana). All four faces fully
+  visible, the group centered vertically. Background teal.
+- **griffin:** A proud griffin with a white eagle head, golden beak and amber eyes, brown
+  feathered wings folded close to the body so both wings stay inside the frame, small blue
+  saddle cloth with gold trim. Background sky blue.
+- **rune-obelisk:** A short stone obelisk with a glowing golden rune crystal in its center,
+  blue and gold base, purple magic swirls around it, standing straight and perfectly vertical
+  in the center. Background deep purple.
+- **fire-rune:** A blazing cartoon fireball with a glowing yellow-white core and orange-red
+  flames, short smoke trail going up-right, the fireball centered and fully inside the frame.
+  Background deep red.
