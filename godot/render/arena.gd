@@ -15,6 +15,8 @@ const WATER_LEVEL := -0.2
 const BRIDGES := [Vector2(-6, -4), Vector2(4, 6)]
 
 var _camera: Camera3D
+var _shake_left := 0.0
+var _shake_offset := Vector3.ZERO
 ## Сколько пикселей экрана сверху и снизу занимает интерфейс: поле вписываем между ними.
 var inset_top := 0.0
 var inset_bottom := 0.0
@@ -26,6 +28,9 @@ var _glow_texture: Texture2D = preload("res://art/fx-glow.png")
 
 
 func _ready() -> void:
+	# В Mobile с MSAA контур получает глубину предыдущего кадра.
+	# Рисуем глубину в том же кадре, сглаживаем уменьшением 3D-картинки.
+	get_viewport().msaa_3d = Viewport.MSAA_DISABLED
 	_build_light()
 	_build_field()
 	_build_decor()
@@ -56,6 +61,7 @@ func _ready() -> void:
 ## (как fitCamera в браузере). Ортографическая камера: size — видимая высота мира.
 func _fit_camera() -> void:
 	var size := get_viewport().get_visible_rect().size
+	get_viewport().scaling_3d_scale = clampf(sqrt(1500000.0 / maxf(1.0, size.x*size.y)), 1.0, 1.25)
 	var free: float = maxf(0.3, 1.0 - (inset_top + inset_bottom) / maxf(size.y, 1.0))
 	var aspect: float = size.x / maxf(size.y, 1.0)
 	var need_h: float = ArenaGrid.HEIGHT * sin(deg_to_rad(TILT_DEG)) + 2.2
@@ -82,7 +88,7 @@ func screen_to_sim(screen: Vector2, clamp := false) -> SimPos:
 	if absf(dir.y) < 1e-6:
 		return null
 	var t := -origin.y / dir.y
-	var hit := origin + dir * t
+	var hit := origin + dir * t - _shake_offset
 	var hx := ArenaGrid.WIDTH / 2.0 - 0.01
 	var hz := ArenaGrid.HEIGHT / 2.0 - 0.01
 	if clamp:
@@ -118,7 +124,7 @@ func _build_light() -> void:
 	sun.light_energy = 2.85 / PI
 	sun.light_color = Color("#ffe5bd")
 	sun.shadow_enabled = true
-	sun.shadow_blur = 1.2
+	sun.shadow_blur = 0.48
 	sun.shadow_normal_bias = 1.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.directional_shadow_max_distance = 60
@@ -305,6 +311,8 @@ static func _octahedron(r: float) -> ArrayMesh:
 func _build_towers() -> void:
 	var towers: Node3D = load(ART + "towers.glb").instantiate()
 	_props = load(ART + "props.glb").instantiate()
+	_props.hide()
+	add_child(_props)
 	for slot in ArenaGrid.all_towers():
 		var area: Rect2i = slot["area"]
 		var king: bool = slot["kind"] == "king"
@@ -329,20 +337,24 @@ func _build_towers() -> void:
 		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		label.no_depth_test = true
 		label.font_size = 64
-		label.pixel_size = 0.011
-		label.outline_size = 14
+		label.pixel_size = 0.0091
+		label.outline_size = 7
 		label.modulate = Color.WHITE
 		label.outline_modulate = SIDE_COLOR[side].darkened(0.45)
-		label.position.y = 6.62 if king else 5.67
-		label.render_priority = 11
-		label.outline_render_priority = 10
+		label.position.y = 7.18 if king else 6.22
+		label.render_priority = 13
+		label.outline_render_priority = 12
 		root.add_child(label)
-		var bar := _make_bar(2.0 if king else 1.6, 0.22, SIDE_COLOR[side])
-		bar.position.y = label.position.y - 0.62
+		var plaque := _make_bar(1.94, 0.76, SIDE_COLOR[side])
+		plaque.set_instance_shader_parameter("plaque", true)
+		plaque.position = label.position
+		root.add_child(plaque)
+		var bar := _make_bar(2.35 if king else 2.05, 0.265, SIDE_COLOR[side])
+		bar.position.y = label.position.y - 1.0
 		root.add_child(bar)
 		_towers.append({
 			"root": root, "body": body, "model": model, "crystal": crystal, "king": king,
-			"ruins": ruins, "label": label, "bar": bar, "fallen": false, "hit_at": -10.0, "shot_at": -10.0,
+			"ruins": ruins, "label": label, "plaque": plaque, "bar": bar, "fallen": false, "hit_at": -10.0, "shot_at": -10.0,
 			"smolder": {}, "ratio": 1.0, "side": side, "width": area.size.x,
 		})
 	towers.free()
@@ -364,7 +376,16 @@ static func _now() -> float:
 	return Time.get_ticks_msec() / 1000.0
 
 
+func shake() -> void:
+	_shake_left = 0.18
+
+
 func _process(delta: float) -> void:
+	if _shake_left > 0:
+		_shake_left = maxf(0, _shake_left - delta)
+		var offset := Vector3(sin(123 * _shake_left), 0, cos(94 * _shake_left)) * _shake_left * 0.62
+		_camera.position += offset - _shake_offset
+		_shake_offset = offset
 	var now := _now()
 	for t in _towers:
 		if t["fallen"]:
@@ -394,7 +415,8 @@ func _make_bar(w: float, h: float, tint: Color) -> MeshInstance3D:
 	m.shader = _bar_shader
 	m.render_priority = 10
 	bar.material_override = m
-	bar.set_instance_shader_parameter("tint", tint.lightened(0.15))
+	bar.set_instance_shader_parameter("aspect", w/h)
+	bar.set_instance_shader_parameter("tint", tint.lightened(0.10))
 	bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return bar
 
@@ -404,6 +426,7 @@ func reset_towers() -> void:
 		t["body"].visible = true
 		t["ruins"].visible = false
 		t["label"].visible = true
+		t["plaque"].visible = true
 		t["bar"].visible = true
 		t["fallen"] = false
 
@@ -424,6 +447,7 @@ func sync_towers(sim: Simulation) -> void:
 		view["body"].visible = up
 		view["ruins"].visible = not up
 		view["label"].visible = up
+		view["plaque"].visible = up
 		view["bar"].visible = up
 		view["label"].text = str(int(tower.hp))
 		view["bar"].set_instance_shader_parameter("fill", tower.hp / tower.max_hp)

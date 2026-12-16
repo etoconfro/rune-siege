@@ -18,13 +18,13 @@ var _cards: Array[CardView] = []
 var _next_card := CardView.new(true)
 var _mana_bg := Panel.new()
 var _mana_fill := Panel.new()
-var _mana_label := Label.new()
+var _mana_label: Label
 var _mana_ticks := Control.new()
-var _time := Label.new()
-var _phase := Label.new()
+var _time: Label
+var _phase: Label
 var _score_me := Label.new()
 var _score_foe := Label.new()
-var _hint := Label.new()
+var _hint: Label
 var _ghost := TextureRect.new()
 var _result := Control.new()
 var _enemy_plays := VBoxContainer.new()
@@ -219,6 +219,8 @@ func _on_match_started() -> void:
 
 func _process(_delta: float) -> void:
 	var sim: Simulation = battle.sim
+	if _selected >= 0:
+		arena.placement.refresh_selection(sim.grid)
 	var me: PlayerCards = sim.players[battle.local]
 	for i in 4:
 		var card: Dictionary = me.hand[i]

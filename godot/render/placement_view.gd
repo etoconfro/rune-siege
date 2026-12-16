@@ -3,6 +3,8 @@
 class_name PlacementView
 extends Node3D
 
+var _ghost: Node3D
+var _pointer: SimPos
 var _plane := MeshInstance3D.new()
 var _image := Image.create(ArenaGrid.WIDTH, ArenaGrid.HEIGHT, false, Image.FORMAT_RGB8)
 var _texture: ImageTexture
@@ -34,7 +36,8 @@ func _ready() -> void:
 		m.size = Vector2(2, 2)
 		n.mesh = m
 		var mat := ShaderMaterial.new()
-		mat.shader = preload("res://render/ring.gdshader")
+		mat.shader = preload("res://render/target.gdshader")
+		mat.render_priority = 2
 		n.material_override = mat
 		n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(n)
@@ -46,17 +49,26 @@ func _ready() -> void:
 
 ## Выбрать карту (пустой словарь — снять выбор).
 func select(card: Dictionary, side: String) -> void:
+	if _ghost:
+		_ghost.queue_free()
+		_ghost = null
+	_pointer = null
 	_card = card
 	_side = side
 	_revision = -1
 	_hover = Vector2i(-1, -1)
 	visible = not card.is_empty()
+	_plane.visible = visible and card["type"] != "spell"
+	_image.fill(Color.BLACK)
+	_texture.update(_image)
 	_aim.visible = false
 	_range.visible = false
 
 
 func _refresh(grid: BattleGrid) -> void:
-	if _card.is_empty() or (_revision == grid.revision and _crowd == grid.crowd_revision):
+	if _card.is_empty() or _card["type"] == "spell":
+		return
+	if _revision == grid.revision and (_card["type"] != "building" or _crowd == grid.crowd_revision):
 		return
 	_revision = grid.revision
 	_crowd = grid.crowd_revision
@@ -64,7 +76,7 @@ func _refresh(grid: BattleGrid) -> void:
 	for row in ArenaGrid.HEIGHT:
 		for col in ArenaGrid.WIDTH:
 			var c := Vector2i(col, row)
-			if grid.can_play(_card, ArenaGrid.cell_center(c), _side) and _card["type"] != "spell":
+			if grid.can_play(_card, ArenaGrid.cell_center(c), _side):
 				_allowed[c] = true
 	_paint()
 
@@ -73,12 +85,11 @@ func _paint() -> void:
 	_image.fill(Color.BLACK)
 	for c in _allowed:
 		_image.set_pixel(c.x, ArenaGrid.HEIGHT - 1 - c.y, Color(1, 0, 0))
-	if _hover.x >= 0:
-		var size := int(_card["building"]["size"]) if _card["type"] == "building" else 1
-		if _card["type"] != "spell":
-			for c in ArenaGrid.rect_cells(ArenaGrid.building_footprint(_hover, size)):
-				if ArenaGrid.is_cell_inside(c):
-					_image.set_pixel(c.x, ArenaGrid.HEIGHT - 1 - c.y, Color(1, 1, 0))
+	if _hover.x >= 0 and _card["type"] == "building":
+		var size := int(_card["building"]["size"])
+		for c in ArenaGrid.rect_cells(ArenaGrid.building_footprint(_hover, size)):
+			if ArenaGrid.is_cell_inside(c):
+				_image.set_pixel(c.x, ArenaGrid.HEIGHT - 1 - c.y, Color(1, 1, 0))
 	_texture.update(_image)
 
 
@@ -104,6 +115,7 @@ func snap(grid: BattleGrid, p: SimPos) -> SimPos:
 
 ## Палец над полем: подсветить клетку и показать прицел. null — палец не над полем.
 func hover(grid: BattleGrid, p: SimPos) -> void:
+	_pointer = p
 	_refresh(grid)
 	var spot: SimPos = snap(grid, p) if p != null else null
 	var cell := ArenaGrid.sim_to_cell(spot) if spot != null else Vector2i(-1, -1)
@@ -112,6 +124,8 @@ func hover(grid: BattleGrid, p: SimPos) -> void:
 		_paint()
 	_aim.visible = false
 	_range.visible = false
+	if _ghost:
+		_ghost.visible = spot != null
 	if spot == null:
 		return
 	var world := ArenaGrid.sim_to_world(spot)
@@ -124,6 +138,19 @@ func hover(grid: BattleGrid, p: SimPos) -> void:
 			_aim.scale = Vector3.ONE * s
 			_aim.position = Vector3(world.x, 0.06, world.z)
 			_aim.visible = true
+			if not _ghost:
+				_ghost = Node3D.new()
+				add_child(_ghost)
+				for i in int(_card["count"]):
+					var f := Fighter.unit(_card, i, _side, i, spot)
+					var actor := UnitActor.new()
+					_ghost.add_child(actor)
+					var offset := Vector3.ZERO
+					if _card["count"] > 1:
+						var shift: Array = Simulation.FORMATION[i % Simulation.FORMATION.size()]
+						offset = ArenaGrid.sim_to_world(SimPos.new(shift[0], shift[1]))
+					actor.preview(f, offset)
+			_ghost.position = world
 		"building":
 			var area := ArenaGrid.building_footprint(cell, int(_card["building"]["size"]))
 			_show_range(ArenaGrid.sim_to_world(ArenaGrid.rect_center(area)), _card["building"]["attackRadius"], Color("#4f8cff"))
@@ -134,3 +161,11 @@ func _show_range(world: Vector3, r: float, tint: Color) -> void:
 	_range.position = Vector3(world.x, 0.05, world.z)
 	_range.set_instance_shader_parameter("tint", tint)
 	_range.visible = true
+
+
+## Здания и толпа двигают границу даже при неподвижном пальце.
+func refresh_selection(grid: BattleGrid) -> void:
+	if _card.is_empty() or _card["type"] == "spell":
+		return
+	if _revision != grid.revision or (_card["type"] == "building" and _crowd != grid.crowd_revision):
+		hover(grid, _pointer)

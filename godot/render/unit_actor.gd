@@ -3,12 +3,13 @@
 class_name UnitActor
 extends Node3D
 
+const RatModel = preload("res://render/rat_model.gd")
+const Sculpt = preload("res://render/sculpt.gd")
 const UNIT_SIZE := 1.12
 const SPECS := {
 	"stone-golem": {"file": "stone-golem", "height": 2.9, "idle": "CharacterArmature|Idle", "walk": "CharacterArmature|Walk", "walk_speed": 0.75, "attack": "CharacterArmature|Punch", "death": "CharacterArmature|Death", "ring": 0.98, "scale": 1.2458},
 	"rune-guard": {"file": "knight", "height": 2.25, "idle": "Idle", "walk": "Walking_A", "walk_speed": 1.0, "attack": "1H_Melee_Attack_Chop", "death": "Death_A", "ring": 0.72, "scale": 1.0217},
 	"crossbowman": {"file": "rogue_hooded", "height": 2.15, "idle": "2H_Ranged_Aiming", "walk": "Walking_A", "walk_speed": 1.0, "attack": "2H_Ranged_Shoot", "death": "Death_A", "ring": 0.72, "scale": 1.0696},
-	"rat-pack": {"file": "rat", "height": 0.95, "idle": "RatArmature|Rat_Idle", "walk": "RatArmature|Rat_Run", "walk_speed": 1.8, "attack": "RatArmature|Rat_Attack", "death": "RatArmature|Rat_Death", "ring": 0.5, "scale": 0.4741},
 }
 const HIDDEN := ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Spike_Shield", "Badge_Shield", "Knife_Offhand", "Knife", "Throwable", "1H_Crossbow"]
 const SIDE_COLOR := {"player": Color("#3f7dff"), "enemy": Color("#ff4b3a")}
@@ -26,6 +27,10 @@ var _spec: Dictionary
 var _model: Node3D
 var _anim: AnimationPlayer
 var _griffin: GriffinModel
+var _rat: RatModel
+var _pace := 0.0
+var _ring: MeshInstance3D
+var _landed := false
 var _bar: MeshInstance3D
 var _ready_at := 0
 var _attacking := false
@@ -35,13 +40,42 @@ var _last_hp := -1.0
 var _flash := 0.0
 
 
-func setup(u: Fighter) -> void:
+## Подготовить общие сетки до боя, чтобы первый призыв не задерживал кадр.
+static func warm_up() -> void:
+	if _scenes.has("stone-golem"):
+		return
+	for kind in ["rune-guard", "crossbowman", "rat-pack", "griffin", "stone-golem"]:
+		for team in ["player", "enemy"]:
+			var actor := UnitActor.new()
+			actor.setup(Fighter.unit(Cards.by_id(kind), 0, team, 0, SimPos.new(0, 0)), true)
+			actor.free()
+
+
+func preview(u: Fighter, offset: Vector3) -> void:
+	setup(u, true)
+	position = offset
+	_model.rotation.y = _heading
+	var ghost := ShaderMaterial.new()
+	ghost.shader = preload("res://render/ghost.gdshader")
+	ghost.render_priority = 3
+	for mesh in _model.find_children("*", "MeshInstance3D", true, false):
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh.material_override = ghost
+
+
+func setup(u: Fighter, preview_only := false) -> void:
 	id = u.id
 	card_id = u.card["id"]
 	side = u.side
 	_ready_at = u.ready_at
 	_heading = 0.0 if side == "enemy" else PI
-	if card_id == "griffin":
+	if card_id == "rat-pack":
+		_rat = RatModel.new()
+		_rat.setup(SIDE_COLOR[side], u.member)
+		_model = _rat
+		_height = 1.02
+		add_child(_model)
+	elif card_id == "griffin":
 		_griffin = GriffinModel.new()
 		_griffin.setup(side)
 		Toon.apply(_griffin)
@@ -52,6 +86,8 @@ func setup(u: Fighter) -> void:
 		_spec = SPECS[card_id]
 		_model = _load_model(_spec["file"])
 		add_child(_model)
+		if card_id == "stone-golem":
+			Sculpt.new().dress_golem(_model.find_child("RuneGolem",true,false), SIDE_COLOR[side])
 		for name in HIDDEN:
 			var n := _model.find_child(name, true, false)
 			if n:
@@ -62,8 +98,11 @@ func setup(u: Fighter) -> void:
 		_play(_spec["idle"])
 		_height = _spec["height"] * UNIT_SIZE
 		Toon.apply(_model)
-	var ring_size: float = (_spec.get("ring", 0.78)) * UNIT_SIZE * 2.0
+	if preview_only:
+		return
+	var ring_size: float = _spec.get("ring", 0.46 if _rat else 0.78) * UNIT_SIZE * 2.0
 	var ring := MeshInstance3D.new()
+	_ring = ring
 	var q := QuadMesh.new()
 	q.size = Vector2(ring_size, ring_size)
 	q.orientation = PlaneMesh.FACE_Y
@@ -71,21 +110,23 @@ func setup(u: Fighter) -> void:
 	var rm := ShaderMaterial.new()
 	rm.shader = _ring_shader
 	ring.material_override = rm
-	ring.set_instance_shader_parameter("tint", SIDE_COLOR[side])
-	ring.position.y = 0.03
+	ring.set_instance_shader_parameter("tint", Color(SIDE_COLOR[side], 0.74))
+	ring.set_instance_shader_parameter("foot", true)
+	ring.position.y = 0.10
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
 	_bar = MeshInstance3D.new()
 	var bq := QuadMesh.new()
-	bq.size = Vector2(1.0 if card_id != "rat-pack" else 0.6, 0.16)
+	bq.size = Vector2(1.19, 0.198) if not _rat else Vector2(0.72, 0.16)
 	_bar.mesh = bq
 	var bm := ShaderMaterial.new()
 	bm.shader = _bar_shader
 	bm.render_priority = 10
 	_bar.material_override = bm
+	_bar.set_instance_shader_parameter("aspect", bq.size.x/bq.size.y)
 	_bar.set_instance_shader_parameter("tint", SIDE_COLOR[side].lightened(0.15))
 	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_bar.position.y = _height + 0.35 + (GriffinModel.ALTITUDE - 0.6 if card_id == "griffin" else 0.0)
+	_bar.position.y = _height + (1.36 if _rat else 1.4)
 	_bar.visible = false
 	add_child(_bar)
 
@@ -116,7 +157,7 @@ func _play(name: String, once_duration := 0.0) -> void:
 		return
 	if _anim.current_animation == name and once_duration == 0.0:
 		return
-	_anim.play(name, 0.09)
+	_anim.play(name, 0.085 if once_duration > 0 else 0.18)
 	if once_duration > 0.0:
 		var length := _anim.get_animation(name).length
 		_anim.speed_scale = length / once_duration
@@ -125,13 +166,16 @@ func _play(name: String, once_duration := 0.0) -> void:
 
 
 ## Каждый кадр: позиция (уже сглаженная), движение и атака из симуляции.
-func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: float, now_tick: int) -> void:
+func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: float, now_tick: int, fraction := 0.0, speed := -1.0) -> void:
 	position = world
 	var dir := face_to - world
 	dir.y = 0
 	if dir.length() > 0.001:
 		var want := atan2(dir.x, dir.z)
-		_heading = lerp_angle(_heading, want, minf(1.0, delta * 12.0))
+		var rate := 16.0 if card_id == "stone-golem" else 26.0
+		_heading = lerp_angle(_heading, want, 1.0 - exp(-delta * rate))
+		if absf(angle_difference(_heading, want)) < 0.012:
+			_heading = want
 	_model.rotation.y = _heading
 	if _last_hp >= 0 and u.hp < _last_hp:
 		_flash = 1.0
@@ -140,9 +184,21 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 		_flash = maxf(0.0, _flash - delta * 7.0)
 		Toon.flash(_model, _flash)
 	_bar.visible = u.hp < u.max_hp
+	# При взгляде сверху крылья на взмахе и голова наклонившегося голема
+	# выступают за обычный силуэт в разных направлениях.
+	if _griffin:
+		_bar.position.y = GriffinModel.ALTITUDE + 3.2 + 2.0 * maxf(-cos(_heading), 0.0)
+	elif card_id == "stone-golem":
+		_bar.position.y = _height + 1.44 + 1.64 * maxf(cos(_heading), 0.0)
 	_bar.set_instance_shader_parameter("fill", u.hp / u.max_hp)
-	var deploying := now_tick < u.deploy_until
-	scale = Vector3.ONE * (lerpf(0.4, 1.0, 1.0 - float(u.deploy_until - now_tick) / maxf(1.0, u.deploy_ticks)) if deploying else 1.0)
+	if not _landed or now_tick <= u.deploy_until:
+		_arrive(u, now_tick + fraction)
+	var target_speed := u.speed if speed < 0 else minf(speed, u.speed * 1.45)
+	_pace = lerpf(_pace, target_speed if moving else 0.0, 1.0 - exp(-22.0*delta))
+	if _rat:
+		_rat.animate(delta, _pace, u.ready_at > _ready_at)
+		_ready_at = u.ready_at
+		return
 	if _griffin:
 		_griffin.animate(delta, moving, u.ready_at > _ready_at)
 		_ready_at = u.ready_at
@@ -151,25 +207,60 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 		_ready_at = u.ready_at
 		_attacking = true
 		_play(_spec["attack"], minf(0.65, _anim.get_animation(_spec["attack"]).length))
-	elif moving or not _attacking or not _anim.is_playing():
+	elif not _attacking or not _anim.is_playing() or (moving and _anim.current_animation_position > 0.28):
 		_attacking = false
-		_play(_spec["walk"] if moving else _spec["idle"])
-		if moving:
-			_anim.speed_scale = clampf(u.speed / _spec["walk_speed"], 0.5, 2.0)
+		var walking := _pace > u.speed * 0.16
+		_play(_spec["walk"] if walking else _spec["idle"])
+		if walking:
+			_anim.speed_scale = clampf(_pace / _spec["walk_speed"], 0.24, 1.65)
+
+
+## Сначала падает только модель. Круг и полоска остаются на своих местах.
+func _arrive(u: Fighter, tick: float) -> void:
+	var remaining := maxf(0.0, u.deploy_until - tick)
+	var age := (u.deploy_ticks - remaining) / SimCore.TICK_RATE
+	var flight := 0.20 if card_id != "stone-golem" else 0.26
+	var altitude := GriffinModel.ALTITUDE if _griffin else 0.0
+	_ring.set_instance_shader_parameter("ready", 1.0 - remaining / maxf(1, u.deploy_ticks))
+	if remaining == 0 or age > flight + 0.24:
+		_model.position.y = altitude
+		_model.scale = Vector3.ONE
+		_landed = true
+		return
+	var fall := clampf(age / flight, 0, 1)
+	var height := minf(2.8, _height * 1.05)
+	_model.position.y = altitude + (1.0 - fall * fall) * height
+	var impact := age - flight
+	if impact < 0:
+		_model.scale = Vector3(0.96, 1.08, 0.96)
+		return
+	if not _landed:
+		_landed = true
+		var radius := clampf(u.radius * 1.35, 0.5, 1.5)
+		Fx.dust(get_parent(), position, radius)
+		if u.member == 0:
+			Fx.summon(get_parent(), position, SIDE_COLOR[side], maxf(radius, 1.1))
+	var squash := 0.23 * sin(impact * 35) * exp(-13 * impact)
+	_model.scale = Vector3(1.0 + squash, 1.0 - 1.6 * squash, 1.0 + squash)
 
 
 func die() -> void:
+	_ring.hide()
+	_model.scale = Vector3.ONE
+	_model.position.y = GriffinModel.ALTITUDE if _griffin else 0.0
 	dead = true
 	_bar.visible = false
 	if _griffin:
 		_griffin.die()
-	else:
+	elif _anim:
 		_play(_spec["death"], 0.9)
 
 
 ## Тело лежит секунду, потом уходит в землю.
 func update_death(delta: float) -> bool:
 	dead_time += delta
+	if _rat:
+		_rat.fall(dead_time)
 	if _griffin:
 		_griffin.update_death(delta)
 	if dead_time > 1.0:

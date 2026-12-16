@@ -14,7 +14,7 @@ var _frame := Panel.new()
 var _art := TextureRect.new()
 var _shade := ColorRect.new()
 var _cost := Label.new()
-var _name := Label.new()
+var _name: Label
 var _gem := Panel.new()
 var _selected := false
 static var _textures := {}
@@ -59,6 +59,7 @@ func _init(small := false) -> void:
 		name_bg.offset_bottom = -5
 		name_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(name_bg)
+		_name = Label.new()
 		_name.set_anchors_preset(Control.PRESET_FULL_RECT)
 		_name.offset_top = -34
 		_name.anchor_top = 1
@@ -104,7 +105,8 @@ func show_card(c: Dictionary) -> void:
 		_textures[id] = load(ART % id)
 	_art.texture = _textures[id]
 	_cost.text = str(int(c["cost"]))
-	_name.text = c["name"]
+	if _name:
+		_name.text = c["name"]
 	# Новая карта в руке выезжает снизу.
 	if is_inside_tree():
 		scale = Vector2(0.7, 0.7)

@@ -10,6 +10,9 @@ static var _textures := {}
 static var _sprite_cache := {}
 
 
+static var _puff_shader: Shader = preload("res://render/fire_puff.gdshader")
+
+
 static func _unshaded(c: Color, alpha := 1.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -61,16 +64,63 @@ static func sprite_material(name: String, additive: bool) -> StandardMaterial3D:
 	return m
 
 
+## Свободные частицы храним вне дерева. На Mobile выключенные эмиттеры в
+## сцене дают чёрные квадраты. Пул принадлежит сцене и освобождается вместе с ней.
+class ParticlePool extends Node:
+	const LIMIT := 36
+	var spare: Array[CPUParticles3D] = []
+
+	func _ready() -> void:
+		for i in 10:
+			spare.append(_make())
+
+	func _make() -> CPUParticles3D:
+		var p := CPUParticles3D.new()
+		p.mesh = QuadMesh.new()
+		p.one_shot = true
+		p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		p.finished.connect(_release.bind(p), CONNECT_DEFERRED)
+		return p
+
+	func take() -> CPUParticles3D:
+		var p: CPUParticles3D = spare.pop_back() if not spare.is_empty() else _make()
+		p.emission_shape = CPUParticles3D.EMISSION_SHAPE_POINT
+		p.initial_velocity_min = 0
+		p.initial_velocity_max = 0
+		p.damping_min = 0
+		p.damping_max = 0
+		p.scale_amount_curve = null
+		return p
+
+	func _release(p: CPUParticles3D) -> void:
+		if spare.size() >= LIMIT:
+			p.queue_free()
+		else:
+			p.get_parent().remove_child(p)
+			spare.append(p)
+
+	func _exit_tree() -> void:
+		for p in spare:
+			p.free()
+		spare.clear()
+
+
+static func pool(parent: Node) -> ParticlePool:
+	var store := parent.get_node_or_null("ParticlePool") as ParticlePool
+	if not store:
+		store = ParticlePool.new()
+		store.name = "ParticlePool"
+		parent.add_child(store)
+	return store
+
+
 ## Облачко частиц-картинок. fade — цвета по времени жизни (последний обычно прозрачный).
 static func sprites(parent: Node, pos: Vector3, tex: String, additive: bool, fade: Array, amount: int, size: float, life: float) -> CPUParticles3D:
-	var p := CPUParticles3D.new()
-	p.one_shot = true
+	var p := pool(parent).take()
 	p.explosiveness = 0.9
 	p.amount = amount
 	p.lifetime = life
-	var quad := QuadMesh.new()
-	quad.size = Vector2(size, size)
-	p.mesh = quad
+	(p.mesh as QuadMesh).size = Vector2.ONE * size
 	p.material_override = sprite_material(tex, additive)
 	p.color_ramp = _ramp(fade)
 	p.direction = Vector3.UP
@@ -83,8 +133,7 @@ static func sprites(parent: Node, pos: Vector3, tex: String, additive: bool, fad
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.position = pos
 	parent.add_child(p)
-	p.emitting = true
-	p.finished.connect(p.queue_free)
+	p.restart()
 	return p
 
 
@@ -119,6 +168,7 @@ static func burst(parent: Node, pos: Vector3, color: Color, amount: int, size: f
 static func dust(parent: Node, pos: Vector3, size: float) -> void:
 	var tan := Color("#d9c7a0")
 	var p := sprites(parent, pos + Vector3(0, 0.25, 0), "soft", false, [Color(tan, 0.0), Color(tan, 0.85), Color(tan, 0)], int(10 + 8 * size), 0.9 * size, 1.1)
+	p.color_ramp.offsets = PackedFloat32Array([0.0, 0.075, 1.0])
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
 	p.emission_ring_axis = Vector3.UP
 	p.emission_ring_radius = size
@@ -211,19 +261,35 @@ static func flash(parent: Node, pos: Vector3, color: Color, size: float, time: f
 
 ## Взрыв огненной руны: вспышка, огонь, дым, искры, ударная волна, свет и подпалина.
 static func explosion(parent: Node, pos: Vector3, radius: float) -> void:
-	flash(parent, pos + Vector3(0, 0.6, 0), Color("#ffd27a"), radius * 2.6, 0.35)
-	var fire := sprites(parent, pos + Vector3(0, 0.4, 0), "fire", true, [Color("#fff4b0"), Color("#ff8a1e"), Color(0.63, 0.19, 0.1, 0)], 26, 1.1, 0.6)
-	fire.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	fire.emission_sphere_radius = radius * 0.45
-	fire.spread = 60
-	fire.initial_velocity_min = 2.0
-	fire.initial_velocity_max = 5.0
-	fire.damping_min = 3.0
-	fire.damping_max = 5.0
-	fire.scale_amount_curve = _curve([Vector2(0, 0.6), Vector2(0.3, 1.3), Vector2(1, 0.4)])
-	smoke(parent, pos + Vector3(0, 0.6, 0), Color(0.3, 0.27, 0.27), 14, 1.4, 1.5, radius * 0.4)
+	var rocks := CPUParticles3D.new()
+	rocks.one_shot = true
+	rocks.amount = 17
+	rocks.lifetime = 0.85
+	rocks.explosiveness = 1.0
+	var chip := SphereMesh.new()
+	chip.radius = 0.13
+	chip.height = 0.17
+	chip.radial_segments = 5
+	chip.rings = 1
+	rocks.mesh = chip
+	rocks.material_override = Toon.color(Color("#8e5035"))
+	rocks.position = pos + Vector3.UP * 0.12
+	rocks.direction = Vector3.UP
+	rocks.spread = 65
+	rocks.initial_velocity_min = 6
+	rocks.initial_velocity_max = 10
+	rocks.angular_velocity_min = -650
+	rocks.angular_velocity_max = 650
+	rocks.gravity = Vector3.DOWN * 25
+	rocks.scale_amount_min = 0.5
+	rocks.scale_amount_max = 1.35
+	parent.add_child(rocks)
+	rocks.finished.connect(rocks.queue_free)
+	flash(parent, pos + Vector3(0, 0.8, 0), Color("#ffb24a"), radius * 1.5, 0.12)
+	fireball(parent, pos, radius)
+	dust(parent, pos, radius * 0.9)
 	sparks(parent, pos + Vector3(0, 0.4, 0), Color("#ffb347"), 18, 7.0)
-	ring(parent, pos, Color("#ffd9a0"), radius * 0.2, radius * 1.25, 0.4, 0.8)
+	ring(parent, pos, Color("#ffd9a0"), radius * 0.2, radius * 1.25, 0.46, 1.0)
 	var light := OmniLight3D.new()
 	light.light_color = Color("#ffb050")
 	light.light_energy = 6.0
@@ -248,6 +314,41 @@ static func explosion(parent: Node, pos: Vector3, radius: float) -> void:
 	st.tween_interval(3.0)
 	st.tween_method(func(v): sm.set_shader_parameter("fade", v), 1.0, 0.0, 1.5)
 	st.tween_callback(scorch.queue_free)
+
+
+## Огненный гриб: клубы раздуваются, поднимаются, остывают до дыма и тают.
+static func fireball(parent: Node, pos: Vector3, radius: float) -> void:
+	var puffs := [[Vector2.ZERO, 0.62, 1.05, 1.0]]
+	for i in 7:
+		var a := TAU * i / 7.0 + randf() * 0.4
+		puffs.append([Vector2(cos(a), sin(a)) * radius * randf_range(0.38, 0.55), 0.32, randf_range(0.6, 0.78), randf_range(0.75, 0.95)])
+	for i in 3:
+		var a := TAU * i / 3.0 + 0.5
+		puffs.append([Vector2(cos(a), sin(a)) * radius * 0.2, 1.0, randf_range(0.55, 0.7), randf_range(1.05, 1.25)])
+	for p in puffs:
+		var ball := MeshInstance3D.new()
+		var mesh := SphereMesh.new()
+		mesh.radial_segments = 14
+		mesh.rings = 8
+		ball.mesh = mesh
+		var m := ShaderMaterial.new()
+		m.shader = _puff_shader
+		ball.material_override = m
+		ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ball.set_instance_shader_parameter("seed", randf() * 10.0)
+		var off: Vector2 = p[0]
+		ball.position = pos + Vector3(off.x, radius * p[1], off.y)
+		ball.scale = Vector3.ONE * 0.05
+		parent.add_child(ball)
+		var size: float = radius * p[2]
+		var life: float = 1.15 * p[3]
+		var t := ball.create_tween().set_parallel(true)
+		t.tween_property(ball, "scale", Vector3.ONE * size, 0.2).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+		t.tween_property(ball, "scale", Vector3.ONE * size * 1.25, life - 0.2).set_delay(0.2)
+		t.tween_property(ball, "position:y", ball.position.y + radius * (0.5 + p[1]), life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		t.tween_property(ball, "position", ball.position + Vector3(off.x, 0, off.y) * 0.35, life).set_ease(Tween.EASE_OUT)
+		t.tween_method(func(v): ball.set_instance_shader_parameter("age", v), 0.0, 1.0, life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_SINE)
+		t.chain().tween_callback(ball.queue_free)
 
 
 ## Падение башни: осколки кристалла, взрыв, клубы пыли и столб дыма.
@@ -387,7 +488,7 @@ static func orb(color: Color, r: float) -> Node3D:
 
 
 ## Прицел руны: круг на земле и огненный шар, падающий за время задержки.
-static func rune_target(radius: float, color: Color) -> Node3D:
+static func rune_target(radius: float, _color: Color) -> Node3D:
 	var n := Node3D.new()
 	var ring := MeshInstance3D.new()
 	var q := QuadMesh.new()
@@ -395,17 +496,35 @@ static func rune_target(radius: float, color: Color) -> Node3D:
 	q.orientation = PlaneMesh.FACE_Y
 	ring.mesh = q
 	var rm := ShaderMaterial.new()
-	rm.shader = preload("res://render/ring.gdshader")
+	rm.shader = preload("res://render/target.gdshader")
+	ring.name = "Target"
 	ring.material_override = rm
-	ring.set_instance_shader_parameter("tint", Color("#ff7a2a"))
-	ring.position.y = 0.04
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position.y = 0.08
 	n.add_child(ring)
-	var ball := orb(Color("#ff8a1e"), 0.45)
+	var ball := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(5.5, 3)
+	mesh.center_offset.x = -1.5
+	ball.mesh = mesh
+	var flame := ShaderMaterial.new()
+	flame.shader = preload("res://render/fireball.gdshader")
+	flame.render_priority = 3
+	ball.material_override = flame
+	ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ball.name = "Ball"
 	n.add_child(ball)
 	return n
 
 
 static func update_rune(node: Node3D, t: float) -> void:
-	var ball: Node3D = node.get_node("Ball")
-	ball.position = Vector3(-2.5 * (1 - t), 9.0 * (1 - t) + 0.3, 2.5 * (1 - t))
+	var ball: MeshInstance3D = node.get_node("Ball")
+	var u := 1.0 - t
+	ball.position = Vector3(-5 * u, 0.34 + (7 + 11*t) * u, -1.2 * u)
+	# В плоскости камеры хвост направлен против скорости снаряда.
+	var camera := node.get_viewport().get_camera_3d()
+	var view := camera.global_basis
+	var v := view.inverse() * Vector3(5, 4 - 22*t, 1.2)
+	ball.global_basis = view * Basis(Vector3.BACK, atan2(v.y, v.x))
+	ball.set_instance_shader_parameter("progress", t)
+	node.get_node("Target").set_instance_shader_parameter("approach", t)
