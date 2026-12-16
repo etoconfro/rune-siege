@@ -8,6 +8,9 @@ import { ArenaView } from "./render/arenaView";
 import { ArenaGrid, worldToSim } from "./shared/grid";
 import { Bot, botState } from "./ai/bot";
 import { cardArt, mountHand } from "./hand";
+import { connectOnline } from "./net/lobby";
+import { INPUT_DELAY, Lockstep } from "./net/lockstep";
+import type { Side } from "./shared/grid";
 
 declare const __APP_VERSION__: string;
 
@@ -31,8 +34,27 @@ try {
   // Картинки итога загружаем заранее, чтобы в конце матча они появились сразу.
   for (const name of ["victory", "defeat"])
     new Image().src = `${import.meta.env.BASE_URL}ui/${name}.webp`;
+  // Игра с другом: ?host создаёт комнату, ?room=<код> входит в неё. Иначе бой с ботом.
+  const online = await connectOnline(new URLSearchParams(location.search));
+  const local: Side = online?.local ?? "player";
+  const foe: Side = local === "player" ? "enemy" : "player";
+  /** Элемент счёта: слева всегда «Вы», справа соперник. */
+  const scoreId = (side: Side) => (side === local ? "player" : "enemy");
+  if (online) {
+    document.body.classList.add("online");
+    for (const who of document.querySelectorAll(".team.red .who")) who.textContent = "Друг";
+    // Друг играет красными: его счёт слева тоже красный.
+    if (local === "enemy")
+      for (const team of document.querySelectorAll(".team"))
+        team.classList.replace(
+          team.classList.contains("blue") ? "blue" : "red",
+          team.classList.contains("blue") ? "red" : "blue",
+        );
+  }
+  const friendButton = document.getElementById("friend");
+  if (friendButton) friendButton.onclick = () => (location.href = `${location.pathname}?host`);
   info.textContent = "Перетащите карту на поле или коснитесь карты, затем поля";
-  const seed = crypto.getRandomValues(new Uint32Array(1))[0]!;
+  const seed = online?.seed ?? crypto.getRandomValues(new Uint32Array(1))[0]!;
   document.getElementById("seed")!.textContent = `Seed ${seed}`;
   const sim = new Simulation(new ArenaGrid(), seed);
   const bot = new Bot("enemy", seed);
@@ -41,7 +63,8 @@ try {
   const match = sim.match;
   const dialog = document.querySelector("dialog")!;
   dialog.oncancel = (event) => event.preventDefault();
-  document.getElementById("again")!.onclick = () => location.reload();
+  document.getElementById("again")!.onclick = () =>
+    online ? (location.href = location.pathname) : location.reload();
   const audio = new GameAudio(typeof localStorage === "undefined" ? null : localStorage);
   const toggles = [
     ["sfx-toggle", () => audio.settings.sfx, (on: boolean) => audio.setSfx(on), SPEAKER],
@@ -81,7 +104,7 @@ try {
         ? "×2 мана"
         : "";
     for (const side of ["player", "enemy"] as const) {
-      const el = document.getElementById(side)!;
+      const el = document.getElementById(scoreId(side))!;
       const text = String(match.crowns[side]);
       // Значок подпрыгивает, когда до него долетит корона (flyCrown).
       if (el.textContent !== text) el.textContent = text;
@@ -102,21 +125,23 @@ try {
     if (match.result && !finished) {
       finished = true;
       audio.stopMusic();
-      audio.play(match.result === "player" ? "victory" : "defeat");
+      audio.play(match.result === foe ? "defeat" : "victory");
       dialog.querySelector(".confetti")?.remove();
-      if (match.result === "player") dialog.append(confetti());
+      if (match.result === local) dialog.append(confetti());
     }
     if (match.result) {
+      // Итог с точки зрения этого игрока: "player" — победа, "enemy" — поражение.
+      const mine = match.result === "draw" ? "draw" : match.result === local ? "player" : "enemy";
       document.getElementById("result")!.textContent = {
         player: "Победа",
         enemy: "Поражение",
         draw: "Ничья",
-      }[match.result];
-      dialog.dataset.result = match.result;
+      }[mine];
+      dialog.dataset.result = mine;
       const art = document.getElementById("result-art") as HTMLImageElement;
-      art.src = `${import.meta.env.BASE_URL}ui/${match.result === "enemy" ? "defeat" : "victory"}.webp`;
+      art.src = `${import.meta.env.BASE_URL}ui/${mine === "enemy" ? "defeat" : "victory"}.webp`;
       document.getElementById("final-score")!.textContent =
-        `Вы ${match.crowns.player} : ${match.crowns.enemy} Бот`;
+        `Вы ${match.crowns[local]} : ${match.crowns[foe]} ${online ? "Друг" : "Бот"}`;
       dialog.showModal();
     }
   };
@@ -124,7 +149,7 @@ try {
   const grid = sim.grid;
   const pending: GameCommand[] = [];
   const canvas = document.querySelector("canvas")!;
-  const view = new ArenaView(canvas, grid, models);
+  const view = new ArenaView(canvas, grid, models, local);
   if (import.meta.env.DEV) Object.assign(window, { __view: view });
   const attackSounds: Record<string, SoundName> = {
     "rune-guard": "sword",
@@ -183,7 +208,7 @@ try {
   // Корона вылетает из павшей башни и летит к счёту победившей стороны.
   const flyCrown = (from: THREE.Vector3, winner: "player" | "enemy") => {
     const start = view.toScreen(from.clone().setY(3));
-    const badge = document.getElementById(winner)!.parentElement!.getBoundingClientRect();
+    const badge = document.getElementById(scoreId(winner))!.parentElement!.getBoundingClientRect();
     const crown = document.createElement("div");
     crown.className = "flying-crown";
     crown.innerHTML = '<svg><use href="#crown" /></svg>';
@@ -206,7 +231,7 @@ try {
     );
     const land = () => {
       crown.remove();
-      const score = document.getElementById(winner)!;
+      const score = document.getElementById(scoreId(winner))!;
       score.classList.remove("bump");
       void score.offsetWidth;
       score.classList.add("bump");
@@ -225,7 +250,7 @@ try {
   view.onEvent = (event) => {
     switch (event.type) {
       case "spawn":
-        if (event.side === "enemy") showEnemyCard(event.id);
+        if (event.side !== local) showEnemyCard(event.id);
         audio.play("spawn");
         return spawnSounds[event.id] && audio.play(spawnSounds[event.id]!);
       case "attack": {
@@ -243,7 +268,7 @@ try {
       case "building-destroyed":
         return audio.play("building");
       case "fireball":
-        if (event.side === "enemy") showEnemyCard("fire-rune");
+        if (event.side !== local) showEnemyCard("fire-rune");
         return audio.play("whistle", 1);
       case "explosion":
         return audio.play("explosion");
@@ -252,8 +277,13 @@ try {
   const toggle = document.querySelector("input")!;
   toggle.onchange = () => view.setShowPlacement(toggle.checked);
   let dragging: Card | null = null;
+  // Онлайн: ход уходит другу и выполняется у обоих через INPUT_DELAY тиков.
+  // Пока ход в пути, ту же карту второй раз сыграть нельзя.
+  const inFlight = new Map<number, number>();
+  const net = online && new Lockstep(local, (frame) => online.channel.send({ f: frame }));
+  if (import.meta.env.DEV && net) Object.assign(window, { __net: net });
   const updateHand = mountHand(
-    sim.players.player,
+    sim.players[local],
     (card) => {
       if (card && !dragging) audio.play("pick");
       dragging = card;
@@ -270,15 +300,15 @@ try {
     (handIndex, x, y) => {
       const raw = view.pick(x, y, true);
       const hit = raw && view.snap(raw);
-      if (match.result || !hit) return false;
+      if (match.result || !hit || inFlight.has(handIndex)) return false;
       audio.play("place");
-      pending.push({
-        type: "play_card",
-        tick: sim.tickNumber,
-        side: "player",
-        handIndex,
-        pos: worldToSim(hit.world),
-      });
+      const pos = worldToSim(hit.world);
+      if (net) {
+        net.play({ type: "play_card", handIndex, pos });
+        inFlight.set(handIndex, sim.tickNumber);
+        return true;
+      }
+      pending.push({ type: "play_card", tick: sim.tickNumber, side: "player", handIndex, pos });
       return true;
     },
   );
@@ -294,8 +324,8 @@ try {
     const valid =
       hit &&
       (dragging
-        ? grid.canPlay(dragging, worldToSim(hit.world), "player")
-        : grid.canPlaceUnit(hit.cell, "player"));
+        ? grid.canPlay(dragging, worldToSim(hit.world), local)
+        : grid.canPlaceUnit(hit.cell, local));
     // Клетки видны только пока игрок держит карту.
     view.setHovered(dragging ? hit : null);
     info.textContent = !dragging
@@ -312,6 +342,42 @@ try {
       view.inspectBuilding(event.clientX, event.clientY, sim.buildings);
   });
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+  // Проверка, что бой у обоих одинаковый: раз в 2 секунды сверяем отпечаток состояния.
+  const checks = new Map<number, string>();
+  const theirChecks = new Map<number, string>();
+  let desync = false;
+  const checksum = () =>
+    [
+      sim.towers.map((t) => t.hp).join(","),
+      sim.units.map((u) => `${u.id}:${u.hp}:${u.pos.x.toFixed(3)}:${u.pos.y.toFixed(3)}`).join(";"),
+    ].join("|");
+  const compare = (tick: number) => {
+    const a = checks.get(tick),
+      b = theirChecks.get(tick);
+    if (a === undefined || b === undefined) return;
+    checks.delete(tick);
+    theirChecks.delete(tick);
+    if (a !== b && !desync) {
+      desync = true;
+      announce("Бой разошёлся у вас и у друга", "overtime");
+      console.error("Рассинхрон на тике", tick);
+    }
+  };
+  if (online && net) {
+    online.channel.onmessage = (data) => {
+      const message = data as { f?: Parameters<Lockstep["receive"]>[0]; h?: [number, string] };
+      if (message.f) net.receive(message.f);
+      if (message.h) {
+        theirChecks.set(message.h[0], message.h[1]);
+        compare(message.h[0]);
+      }
+    };
+    online.channel.onclose = () => {
+      if (match.result) return;
+      announce("Друг отключился", "overtime");
+      info.textContent = "Соединение с другом потеряно";
+    };
+  }
   const step = 1000 / TICK_RATE;
   let last = performance.now();
   let elapsed = 0;
@@ -320,11 +386,27 @@ try {
     last = now;
     if (elapsed >= step) {
       while (elapsed >= step && !match.result) {
-        pending.push(...bot.decide(botState(sim, bot.side)));
+        if (net) {
+          const commands = net.step(sim.tickNumber);
+          // Ход друга ещё в пути: ждём, не копя отставание больше чем на 5 тиков.
+          if (!commands) {
+            elapsed = Math.min(elapsed, step * 5);
+            break;
+          }
+          pending.push(...commands);
+        } else pending.push(...bot.decide(botState(sim, bot.side)));
         sim.tick(pending);
         view.afterTick(sim.tickNumber, sim.combatEvents);
         pending.length = 0;
         elapsed -= step;
+        for (const [index, at] of inFlight)
+          if (sim.tickNumber > at + INPUT_DELAY) inFlight.delete(index);
+        if (online && sim.tickNumber % 40 === 0) {
+          const hash = checksum();
+          checks.set(sim.tickNumber, hash);
+          online.channel.send({ h: [sim.tickNumber, hash] });
+          compare(sim.tickNumber);
+        }
       }
       updateHand();
       updateScore();

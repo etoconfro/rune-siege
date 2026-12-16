@@ -22,7 +22,9 @@ const smooth = (a: number, b: number, x: number) => {
 };
 
 /** Пикселей холста на одну клетку поля. */
-const PX = 64;
+const PX = 96;
+/** Множитель мелких деталей рисунка: они задуманы для 64 пикселей на клетку. */
+const K = PX / 64;
 /** Уровень воды и глубина русла. */
 export const WATER_LEVEL = -0.2;
 const RIVER_DEPTH = -0.5;
@@ -122,14 +124,14 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
   }
   const blades = ["#4f9a3f", "#82c862", "#5fa84a", "#93d26c", "#477f37"];
   g.lineCap = "round";
-  for (let i = 0; i < 16000; i++) {
+  for (let i = 0; i < 16000 * K * K; i++) {
     const x = rand() * canvas.width,
       y = rand() * canvas.height;
-    const len = 3 + rand() * 6,
+    const len = (3 + rand() * 6) * K,
       angle = -Math.PI / 2 + (rand() - 0.5) * 1.1;
     g.strokeStyle = blades[Math.floor(rand() * blades.length)]!;
     g.globalAlpha = 0.35 + rand() * 0.35;
-    g.lineWidth = 1 + rand() * 1.2;
+    g.lineWidth = (1 + rand() * 1.2) * K;
     g.beginPath();
     g.moveTo(x, y);
     g.lineTo(x + Math.cos(angle) * len, y + Math.sin(angle) * len);
@@ -142,7 +144,13 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
     g.fillStyle = ["#fff7d6", "#ffe066", "#f7b6d8", "#cfe3ff"][Math.floor(rand() * 4)]!;
     for (let k = 0; k < 3; k++) {
       g.beginPath();
-      g.arc(x + (rand() - 0.5) * 10, y + (rand() - 0.5) * 10, 1.6 + rand() * 1.2, 0, 7);
+      g.arc(
+        x + (rand() - 0.5) * 10 * K,
+        y + (rand() - 0.5) * 10 * K,
+        (1.6 + rand() * 1.2) * K,
+        0,
+        7,
+      );
       g.fill();
     }
   }
@@ -153,7 +161,7 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
     for (let i = 0; i < points.length - 1; i++) {
       const [ax, az] = points[i]!,
         [bx, bz] = points[i + 1]!;
-      const steps = Math.ceil((Math.hypot(bx - ax, bz - az) * S) / 4);
+      const steps = Math.ceil((Math.hypot(bx - ax, bz - az) * S) / (4 * K));
       for (let s = 0; s <= steps; s++) {
         const t = s / steps;
         samples.push([X(ax + (bx - ax) * t), Y(az + (bz - az) * t)]);
@@ -184,13 +192,48 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
       g.ellipse(
         x + (rand() - 0.5) * r * 2,
         y + (rand() - 0.5) * r * 2,
-        1.5 + rand() * 2.5,
-        1 + rand() * 1.6,
+        (1.5 + rand() * 2.5) * K,
+        (1 + rand() * 1.6) * K,
         rand() * 3,
         0,
         7,
       );
       g.fill();
+    }
+  };
+  /** Камешки вдоль края тропы: светлые с тенью, как бордюр. */
+  const edgeStones = (points: [number, number][], width: number) => {
+    for (let i = 0; i < points.length - 1; i++) {
+      const [ax, az] = points[i]!,
+        [bx, bz] = points[i + 1]!;
+      const len = Math.hypot(bx - ax, bz - az);
+      const nx = -(bz - az) / len,
+        nz = (bx - ax) / len;
+      for (let d = 0; d < len; d += 0.32 + rand() * 0.25) {
+        const t = d / len;
+        for (const side of [-1, 1]) {
+          if (rand() < 0.35) continue;
+          const off = side * (width / 2 + 0.02 + (rand() - 0.5) * 0.08);
+          const x = X(ax + (bx - ax) * t + nx * off),
+            y = Y(az + (bz - az) * t + nz * off);
+          const rx = (0.07 + rand() * 0.06) * S,
+            ry = rx * (0.6 + rand() * 0.3),
+            rot = rand() * 3;
+          g.fillStyle = "rgba(60,50,35,0.35)";
+          g.beginPath();
+          g.ellipse(x + 0.02 * S, y + 0.025 * S, rx, ry, rot, 0, 7);
+          g.fill();
+          const tone = 170 + Math.floor(rand() * 50);
+          g.fillStyle = `rgb(${tone},${tone - 6},${tone - 22})`;
+          g.beginPath();
+          g.ellipse(x, y, rx, ry, rot, 0, 7);
+          g.fill();
+          g.fillStyle = "rgba(255,255,240,0.45)";
+          g.beginPath();
+          g.ellipse(x - rx * 0.25, y - ry * 0.3, rx * 0.45, ry * 0.35, rot, 0, 7);
+          g.fill();
+        }
+      }
     }
   };
   const center = (slot: TowerSlot) => {
@@ -210,26 +253,24 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
     );
     const bx = (bridge.x0 + bridge.x1) / 2;
     const near = river.center + sign * (river.half + 0.3);
-    path(
-      [
-        [bx, near],
-        [bx, near + sign * 2.5],
-        [(bx + tx) / 2, (near + tz) / 2 + sign * 1.5],
-        [tx, tz],
-      ],
-      1.25,
-    );
+    const lane: [number, number][] = [
+      [bx, near],
+      [bx, near + sign * 2.5],
+      [(bx + tx) / 2, (near + tz) / 2 + sign * 1.5],
+      [tx, tz],
+    ];
+    path(lane, 1.25);
+    edgeStones(lane, 1.25);
     const king = towers.find((t) => t.kind === "king" && t.side === tower.side);
     if (king) {
       const [kx, kz] = center(king);
-      path(
-        [
-          [tx, tz],
-          [tx * 0.55 + kx * 0.45, tz * 0.4 + kz * 0.6],
-          [kx, kz],
-        ],
-        1.05,
-      );
+      const road: [number, number][] = [
+        [tx, tz],
+        [tx * 0.55 + kx * 0.45, tz * 0.4 + kz * 0.6],
+        [kx, kz],
+      ];
+      path(road, 1.05);
+      edgeStones(road, 1.05);
     }
   }
 
@@ -253,12 +294,12 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
   for (const [at, color] of stops) grad.addColorStop(at, color);
   g.fillStyle = grad;
   g.fillRect(0, top, canvas.width, bottom - top);
-  for (let i = 0; i < 900; i++) {
+  for (let i = 0; i < 900 * K; i++) {
     const x = rand() * canvas.width,
       y = top + rand() * (bottom - top);
     g.fillStyle = rand() < 0.5 ? "rgba(140,120,90,0.5)" : "rgba(240,225,190,0.5)";
     g.beginPath();
-    g.ellipse(x, y, 1.5 + rand() * 3, 1 + rand() * 2, rand() * 3, 0, 7);
+    g.ellipse(x, y, (1.5 + rand() * 3) * K, (1 + rand() * 2) * K, rand() * 3, 0, 7);
     g.fill();
   }
 
@@ -274,13 +315,35 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
     g.roundRect(-half, -half, size, size, PX * 0.48);
     g.fill();
     g.clip();
-    g.fillStyle = "#c1b79f";
-    for (const dx of [-half, 0])
-      for (const dy of [-half, 0]) {
+    // Площадка из плит: ряды разной длины, светлая кромка сверху и тень снизу.
+    const rows = tower.area.width * 2;
+    const h = size / rows;
+    for (let r = 0; r < rows; r++) {
+      let x = -half - (r % 2 ? h * 0.6 : 0);
+      while (x < half) {
+        const w = h * (1.1 + rand() * 0.9);
+        const tone = 186 + Math.floor(rand() * 26);
+        const y = -half + r * h;
+        g.fillStyle = `rgb(${tone},${tone - 7},${tone - 26})`;
         g.beginPath();
-        g.roundRect(dx + 1, dy + 1, half - 2, half - 2, PX * 0.12);
+        g.roundRect(x + 2 * K, y + 2 * K, w - 4 * K, h - 4 * K, 4 * K);
         g.fill();
+        g.fillStyle = "rgba(255,250,230,0.35)";
+        g.fillRect(x + 4 * K, y + 3 * K, w - 8 * K, 2 * K);
+        g.fillStyle = "rgba(70,60,45,0.22)";
+        g.fillRect(x + 4 * K, y + h - 6 * K, w - 8 * K, 3 * K);
+        x += w;
       }
+    }
+    g.restore();
+    // Тёмная кромка вокруг площадки.
+    g.save();
+    g.translate(X(x), Y(z));
+    g.strokeStyle = "rgba(70,62,48,0.55)";
+    g.lineWidth = 4 * K;
+    g.beginPath();
+    g.roundRect(-half, -half, size, size, PX * 0.48);
+    g.stroke();
     g.restore();
   }
 
@@ -333,7 +396,7 @@ function paintMeadow() {
   for (let i = 0; i < 5000; i++) {
     const x = rand() * size,
       y = rand() * size;
-    const len = 3 + rand() * 6,
+    const len = (3 + rand() * 6) * K,
       angle = -Math.PI / 2 + (rand() - 0.5) * 1.1;
     g.strokeStyle = ["#467f36", "#73b257", "#548f41", "#86c066"][Math.floor(rand() * 4)]!;
     g.globalAlpha = 0.4 + rand() * 0.3;

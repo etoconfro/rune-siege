@@ -113,55 +113,6 @@ function paintVertices(geometry: THREE.BufferGeometry, color: THREE.Color) {
   return geometry;
 }
 
-/** Один силуэт с цветной крышей. У замка по бокам две малые башенки. */
-export function towerModel(side: Side, king: boolean) {
-  const team = side === "player" ? 0x287bec : 0xe34036;
-  const trim = side === "player" ? 0x224081 : 0x8a2933;
-  const parts: THREE.BufferGeometry[] = [];
-  const tier = (
-    y: number,
-    height: number,
-    bottom: number,
-    top: number,
-    color: number,
-    x = 0,
-    z = 0,
-  ) => {
-    const shape = new THREE.CylinderGeometry(top, bottom, height, 8, 1, false, Math.PI / 8);
-    shape.translate(x, y + height / 2, z);
-    parts.push(paintVertices(shape, new THREE.Color(color)));
-  };
-  tier(0, 0.22, 1.45, 1.33, 0xa69d8d);
-  tier(0.22, 0.32, 1.17, 1.1, 0x8d8990);
-  tier(0.54, 1.28, 1.06, 0.98, 0xd3c6ab);
-  tier(1.82, 0.25, 1.03, 1.18, trim);
-  tier(2.07, 0.1, 1.2, 1.2, 0xffc455);
-  tier(2.17, 0.87, 1.2, 0.31, team);
-  tier(3.04, 0.13, 0.3, 0.23, 0xffd677);
-  // Вход с аркой на передней грани.
-  const door = new THREE.BoxGeometry(0.52, 0.79, 0.14).translate(0, 0.63, 0.96);
-  parts.push(paintVertices(door, new THREE.Color(0x493848)));
-  const arch = new THREE.CylinderGeometry(0.26, 0.26, 0.14, 12)
-    .rotateX(Math.PI / 2)
-    .translate(0, 1.02, 0.96);
-  parts.push(paintVertices(arch, new THREE.Color(0x493848)));
-  if (king) {
-    for (const x of [-0.94, 0.94]) {
-      tier(0.25, 1.05, 0.47, 0.43, 0xc2b69f, x, 0.46);
-      tier(1.3, 0.14, 0.5, 0.51, trim, x, 0.46);
-      tier(1.44, 0.69, 0.52, 0.08, team, x, 0.46);
-    }
-  }
-  const mesh = new THREE.Mesh(
-    mergeGeometries(parts)!,
-    new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }),
-  );
-  mesh.scale.setScalar(king ? 1.26 : 1);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  return mesh;
-}
-
 // Пока нет анимированного грифона CC0, оставляем цилиндр и два крыла.
 // Один общий шаблон на сторону вместо трёх отдельных вызовов на бойца.
 export function griffinPlaceholder(color: THREE.Color) {
