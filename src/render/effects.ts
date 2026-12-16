@@ -2,7 +2,15 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { SeededRandom } from "../sim/core";
 import type { RiverShape } from "./terrain";
-import { glowTexture, puffTexture, markTexture, blastTexture, crackTexture } from "./fxTextures";
+import {
+  glowTexture,
+  puffTexture,
+  markTexture,
+  haloTexture,
+  tailTexture,
+  blastTexture,
+  crackTexture,
+} from "./fxTextures";
 
 /**
  * Эффекты боя. Только показ: всё, что здесь происходит, уже случилось в симуляции.
@@ -416,6 +424,14 @@ export class Effects {
   private readonly shards: Particles;
   private readonly bolts: THREE.InstancedMesh;
   private readonly orbs: THREE.InstancedMesh;
+  /** Ореол вокруг магических зарядов и хвост-комета за каждым снарядом. */
+  private readonly halos: THREE.InstancedMesh;
+  private readonly tails: THREE.InstancedMesh;
+  private readonly basis = new THREE.Matrix4();
+  private readonly axisX = new THREE.Vector3();
+  private readonly axisZ = new THREE.Vector3();
+  private readonly toCamera = new THREE.Vector3();
+  private readonly heading = new THREE.Vector3();
   private readonly flights: Flight[] = [];
   private readonly freeFlights: Flight[] = Array.from({ length: 96 }, () => ({
     kind: "bolt",
@@ -521,28 +537,42 @@ export class Effects {
     };
     const shaft = paint(
       new THREE.CylinderGeometry(0.035, 0.035, 0.8, 5).rotateX(Math.PI / 2),
-      0x7a4a22,
+      0xb07a3e,
     );
     const tip = paint(
       new THREE.ConeGeometry(0.08, 0.22, 5).rotateX(Math.PI / 2).translate(0, 0, 0.5),
       0xd8dde6,
     );
-    const fletch = paint(new THREE.BoxGeometry(0.16, 0.02, 0.18).translate(0, 0, -0.34), 0xf2efe6);
+    const fletch = paint(new THREE.BoxGeometry(0.2, 0.03, 0.2).translate(0, 0, -0.34), 0xffffff);
     this.bolts = new THREE.InstancedMesh(
       mergeGeometries([shaft.toNonIndexed(), tip.toNonIndexed(), fletch.toNonIndexed()])!,
-      new THREE.MeshLambertMaterial({ vertexColors: true }),
+      new THREE.MeshBasicMaterial({ vertexColors: true }),
       64,
     );
+    // Ядро заряда — плотное, не складывается с фоном: на светлой траве не выцветает в белое.
     this.orbs = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(0.26, 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
+      48,
+    );
+    // Обычное смешивание, а не сложение: на яркой траве цвет остаётся сочным, а не белеет.
+    const glowing = (map: THREE.Texture) =>
       new THREE.MeshBasicMaterial({
-        color: 0xffffff,
+        map,
         transparent: true,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-      32,
+        toneMapped: false,
+      });
+    this.halos = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), glowing(haloTexture()), 48);
+    this.halos.setColorAt(0, WHITE);
+    // Хвост: голова в начале координат, тянется по −Y.
+    this.tails = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1).translate(0, -0.5, 0),
+      glowing(tailTexture()),
+      this.freeFlights.length,
     );
+    this.tails.setColorAt(0, WHITE);
+    for (const m of [this.halos, this.tails]) m.renderOrder = 3;
     // Цвет у каждого заряда свой: заводим буфер цветов до первой отрисовки.
     this.orbs.setColorAt(0, WHITE);
     this.shadows = new THREE.InstancedMesh(
@@ -555,7 +585,7 @@ export class Effects {
       }),
       this.freeFlights.length,
     );
-    for (const m of [this.bolts, this.orbs, this.shadows]) {
+    for (const m of [this.bolts, this.orbs, this.halos, this.tails, this.shadows]) {
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       m.frustumCulled = false;
       m.count = 0;
@@ -645,7 +675,10 @@ export class Effects {
   private updateFlights(now: number) {
     let bolts = 0,
       orbs = 0,
+      halos = 0,
+      tails = 0,
       shadows = 0;
+    this.camera.getWorldDirection(this.toCamera).negate();
     for (let i = this.flights.length - 1; i >= 0; i--) {
       const f = this.flights[i]!;
       const t = Math.max(0, now - f.start) / f.duration;
@@ -668,31 +701,65 @@ export class Effects {
       this.shadows.setMatrixAt(shadows++, d.matrix);
       d.position.copy(p);
       d.lookAt(ahead);
-      // Равные интервалы на параболе. На частых кадрах не удваиваем яркость следа.
-      if (!this.calm) {
-        for (; f.trail <= t; f.trail += 1 / 32) {
-          const life = 0.25 - ((t - f.trail) * f.duration) / 1000;
+      // Направление запоминаем до искорок: они переиспользуют tmp2 (там лежит ahead).
+      const dir = this.heading.subVectors(ahead, p);
+      // Редкие искорки вдоль пути у магических зарядов; основной след — хвост-комета.
+      if (!this.calm && magic) {
+        for (; f.trail <= t; f.trail += 1 / 14) {
+          const life = 0.3 - ((t - f.trail) * f.duration) / 1000;
           if (life > 0)
             this.glow.spawn(
               this.flightPoint(f, f.trail, this.tmp2),
-              this.tmp3.set(0, 0, 0),
+              this.tmp3.set(rand(-0.4, 0.4), rand(0, 0.6), rand(-0.4, 0.4)),
               f.color,
               life,
-              magic ? 0.46 : 0.33,
-              { grow: -0.85 },
+              0.22,
+              { grow: -0.9 },
             );
         }
       }
+      const rune = f.kind === "rune";
+      const orb = f.kind === "orb";
+      // Хвост вдоль скорости, развёрнут плоскостью к камере.
+      if (tails < this.tails.instanceMatrix.count) {
+        if (dir.lengthSq() > 1e-8) {
+          dir.normalize();
+          this.axisX.crossVectors(dir, this.toCamera);
+          if (this.axisX.lengthSq() > 1e-6) {
+            this.axisX.normalize();
+            this.axisZ.crossVectors(this.axisX, dir);
+            // Хвост растёт в начале полёта, чтобы не торчать из башни или арбалета.
+            const grow = Math.min(1, t * 6);
+            const length = (magic ? (rune ? 2.4 : 2.1) : 1.6) * grow;
+            const width = magic ? (rune ? 0.85 : 0.95) : 0.22;
+            this.basis.makeBasis(
+              this.axisX.multiplyScalar(width),
+              dir.multiplyScalar(length),
+              this.axisZ,
+            );
+            this.basis.setPosition(p);
+            this.tails.setMatrixAt(tails, this.basis);
+            this.tails.setColorAt(tails++, magic ? f.color : this.tint.setRGB(1, 0.95, 0.8));
+          }
+        }
+      }
       if (magic) {
-        const rune = f.kind === "rune";
-        d.scale.setScalar((rune ? 0.7 : 1) * (1 + 0.2 * Math.sin(now / 40)));
+        const pulse = 1 + 0.12 * Math.sin(now / 45);
+        d.scale.setScalar((rune ? 1.35 : orb ? 1.6 : 1.4) * pulse);
         d.updateMatrix();
         if (orbs < this.orbs.instanceMatrix.count) {
-          this.orbs.setColorAt(orbs, this.tint.copy(f.color).lerp(WHITE, 0.55));
+          this.orbs.setColorAt(orbs, this.tint.copy(f.color).lerp(WHITE, 0.3));
           this.orbs.setMatrixAt(orbs++, d.matrix);
         }
+        if (halos < this.halos.instanceMatrix.count) {
+          d.quaternion.copy(this.camera.quaternion);
+          d.scale.setScalar((rune ? 2.1 : 2.4) * pulse);
+          d.updateMatrix();
+          this.halos.setColorAt(halos, this.tint.copy(f.color).multiplyScalar(1.1));
+          this.halos.setMatrixAt(halos++, d.matrix);
+        }
       } else {
-        d.scale.setScalar(f.kind === "arrow" ? 1.5 : 1.35);
+        d.scale.setScalar(f.kind === "arrow" ? 2.9 : 2.7);
         d.updateMatrix();
         if (bolts < this.bolts.instanceMatrix.count) this.bolts.setMatrixAt(bolts++, d.matrix);
       }
@@ -701,9 +768,12 @@ export class Effects {
     if (shadows) this.shadows.instanceMatrix.needsUpdate = true;
     this.bolts.count = bolts;
     this.orbs.count = orbs;
-    this.bolts.instanceMatrix.needsUpdate = true;
-    this.orbs.instanceMatrix.needsUpdate = true;
-    if (this.orbs.instanceColor) this.orbs.instanceColor.needsUpdate = true;
+    this.halos.count = halos;
+    this.tails.count = tails;
+    for (const m of [this.bolts, this.orbs, this.halos, this.tails]) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
   }
 
   // ---------- Готовые эффекты ----------

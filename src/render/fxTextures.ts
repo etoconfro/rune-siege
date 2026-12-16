@@ -179,3 +179,40 @@ export function crackTexture() {
     }
   });
 }
+
+/** Мягкий круглый ореол без лучей — вокруг магических зарядов. */
+export function haloTexture() {
+  return canvas(64, (g, c) => {
+    const halo = g.createRadialGradient(c, c, 0, c, c, c);
+    halo.addColorStop(0, "rgba(255,255,255,1)");
+    halo.addColorStop(0.35, "rgba(255,255,255,0.55)");
+    halo.addColorStop(0.7, "rgba(255,255,255,0.15)");
+    halo.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = halo;
+    g.fillRect(0, 0, c * 2, c * 2);
+  });
+}
+
+/**
+ * Хвост кометы: голова сверху (v = 1), хвост тает вниз. Поперёк — мягкий край и яркая
+ * середина, к хвосту сужается.
+ */
+export function tailTexture() {
+  return canvas(128, (g, c) => {
+    const size = c * 2;
+    const image = g.createImageData(size, size);
+    for (let y = 0; y < size; y++) {
+      const along = 1 - y / (size - 1); // 1 у головы, 0 у кончика хвоста
+      const width = 0.25 + 0.75 * along;
+      for (let x = 0; x < size; x++) {
+        const across = Math.abs(x / (size - 1) - 0.5) * 2; // 0 в центре, 1 по краям
+        const edge = Math.max(0, 1 - across / width);
+        const a = Math.min(1, edge * 1.4) * along ** 0.9;
+        const i = (y * size + x) * 4;
+        image.data[i] = image.data[i + 1] = image.data[i + 2] = 255;
+        image.data[i + 3] = Math.round(a * 255);
+      }
+    }
+    g.putImageData(image, 0, 0);
+  });
+}
