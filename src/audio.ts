@@ -109,6 +109,7 @@ const BASSES = [BASS_A, BASS_B, BASS_A, BASS_B];
 export class GameAudio {
   readonly settings: AudioSettings;
   private ctx?: AudioContext;
+  private hidden = false;
   private sfx?: GainNode;
   /** Мягкая шина для звуков боя: верхние частоты срезаны. */
   private soft?: GainNode;
@@ -128,8 +129,17 @@ export class GameAudio {
 
   /** Вызывать из обработчика касания или клика: только тогда браузер разрешит звук. */
   unlock() {
+    // На айфоне звук браузерной игры глушит переключатель «без звука» сбоку телефона.
+    // Тип «playback» говорит системе, что это как видео: звук идёт и при выключенном звонке.
+    const session = (globalThis.navigator as { audioSession?: { type: string } } | undefined)
+      ?.audioSession;
+    if (session && session.type !== "playback") session.type = "playback";
     if (this.ctx) {
-      if (this.ctx.state === "suspended") void this.ctx.resume();
+      // На айфоне бывает состояние «interrupted» (звонок, другое приложение): тоже будим.
+      if (this.ctx.state !== "running" && !this.hidden) {
+        void this.ctx.resume();
+        this.blip(this.ctx);
+      }
       return;
     }
     const Ctx =
@@ -164,6 +174,16 @@ export class GameAudio {
     for (let i = 0; i < n; i++) data[i] = Math.random() * 2 - 1;
     this.startMusic();
     this.loadSamples(ctx);
+    void ctx.resume();
+    this.blip(ctx);
+  }
+
+  /** Беззвучный короткий звук прямо в момент касания: так iOS окончательно включает звук. */
+  private blip(ctx: AudioContext) {
+    const src = ctx.createBufferSource();
+    src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+    src.connect(ctx.destination);
+    src.start(0);
   }
 
   // ---------- Записанные звуки (CC0, public/sounds) ----------
@@ -222,6 +242,7 @@ export class GameAudio {
 
   /** Пауза, когда вкладка скрыта. */
   setHidden(hidden: boolean) {
+    this.hidden = hidden;
     if (!this.ctx) return;
     void (hidden ? this.ctx.suspend() : this.ctx.resume());
   }
