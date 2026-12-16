@@ -115,17 +115,19 @@ export function markTexture(foot: boolean) {
       g.fillRect(-0.55, -0.38, 1.1, 0.13);
       return;
     }
+    // Мультяшная подпалина: мягкое коричневое пятно и лучи-«звёздочка», без чёрной дыры.
     const smoke = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-    smoke.addColorStop(0, "#09080c");
-    smoke.addColorStop(0.64, "#150f12ee");
-    smoke.addColorStop(1, "#622a0a00");
+    smoke.addColorStop(0, "#4a2c1cb0");
+    smoke.addColorStop(0.5, "#5a352080");
+    smoke.addColorStop(1, "#6b402000");
     g.fillStyle = smoke;
     g.fillRect(-1, -1, 2, 2);
-    for (let i = 0; i < 31; i++) {
-      g.rotate(2.4);
-      g.fillStyle = i % 3 ? "#32160866" : "#b9531d55";
+    for (let i = 0; i < 9; i++) {
+      g.rotate((Math.PI * 2) / 9 + 0.21 * Math.sin(i * 4.1));
+      g.fillStyle = "#3d22146b";
       g.beginPath();
-      g.ellipse(0.55, 0, 0.16 + 0.13 * Math.sin(i * 3.3), 0.032, 0, 0, 2 * Math.PI);
+      g.moveTo(0.2, -0.07);
+      g.quadraticCurveTo(0.62, 0, 0.2, 0.07);
       g.fill();
     }
   });

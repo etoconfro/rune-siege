@@ -29,7 +29,7 @@ import type { Card } from "../sim/cards";
 import { inRadius, type Building, type Spell } from "../sim/structures";
 import type { CombatEvent, Projectile, Unit } from "../sim/units";
 import * as THREE from "three";
-import { toonify } from "./toon";
+import { celMaterial, toonify } from "./toon";
 import { glowTexture } from "./fxTextures";
 
 const WHITE = new THREE.Color(1, 1, 1);
@@ -85,6 +85,9 @@ function hatchTexture() {
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
+
+/** Телефон или планшет: палец вместо мыши. */
+const PHONE = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
 
 /** Наклон камеры от горизонта в градусах. Камера ровная (без перспективы) и не вращается. */
 const CAMERA_PITCH_DEG = 60;
@@ -165,7 +168,7 @@ function ownMaterials(root: THREE.Object3D): Flashy[] {
   root.traverse((node) => {
     if (!(node instanceof THREE.Mesh)) return;
     const copy = (m: THREE.Material) => {
-      const c = m.clone();
+      const c = celMaterial(m);
       if ("emissive" in c && c.emissive instanceof THREE.Color) list.push(c as Flashy);
       return c;
     };
@@ -283,8 +286,7 @@ export class ArenaView {
     });
     sun.shadow.camera.updateProjectionMatrix();
     // Карта теней крупная, чтобы края теней не были «лесенкой»; на телефонах вдвое меньше.
-    const phone = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
-    sun.shadow.mapSize.setScalar(phone ? 2048 : 4096);
+    sun.shadow.mapSize.setScalar(PHONE ? 2048 : 4096);
     sun.shadow.radius = 3;
     sun.shadow.normalBias = 0.035;
     sun.shadow.bias = -0.0003;
@@ -323,8 +325,9 @@ export class ArenaView {
     this.refreshColors();
 
     this.resize();
-    // Размер холста сверяется в каждом кадре (см. render): он меняется не только вместе
-    // с окном — при появлении карт в руке, повороте телефона, скрытии адресной строки.
+    // Размер холста меняется не только вместе с окном — при появлении карт в руке,
+    // повороте телефона, скрытии адресной строки. Следим за ним без опроса в каждом кадре.
+    new ResizeObserver(() => (this.sizeChanged = true)).observe(canvas);
   }
 
   private placement() {
@@ -641,7 +644,7 @@ export class ArenaView {
       const pos = mesh.position;
       const radius = mesh.scale.x;
       this.fx.explosion(pos, radius, now);
-      this.fx.scorch(pos, radius, now);
+      this.fx.scorch(pos, radius * 0.75, now);
 
       this.onEvent?.({ type: "explosion", pos });
       mesh.removeFromParent();
@@ -657,12 +660,12 @@ export class ArenaView {
     spells: readonly Spell[],
     alpha: number,
   ): void {
-    if (
-      this.canvas.clientWidth !== this.size.w ||
-      this.canvas.clientHeight !== this.size.h ||
-      window.devicePixelRatio !== this.size.dpr
-    )
+    // Размер холста узнаём от ResizeObserver, а не чтением размеров в каждом кадре:
+    // такое чтение заставляет браузер пересчитывать вёрстку и даёт рывки на телефонах.
+    if (this.sizeChanged || window.devicePixelRatio !== this.size.dpr) {
+      this.sizeChanged = false;
       this.resize();
+    }
     const now = performance.now();
     this.effects(spells, now);
     this.adapt(now);
@@ -1417,6 +1420,7 @@ export class ArenaView {
   }
 
   private readonly size = { w: 0, h: 0, dpr: 0 };
+  private sizeChanged = false;
   private quality = 1;
   private frames = 0;
   private framesFrom = 0;
@@ -1449,12 +1453,13 @@ export class ArenaView {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     Object.assign(this.size, { w, h, dpr: window.devicePixelRatio });
-    // Рисуем в полном разрешении экрана (до 3×, но не больше ~9 млн пикселей — это 4K),
-    // чтобы ни на телефоне, ни на большом мониторе не было видно пикселей. quality снижается сам, если кадры не успевают
-    // (см. adapt), но не ниже 2× на чётких экранах: ниже этого пиксели уже заметны.
+    // Чёткость: на ПК — полное разрешение экрана (не больше ~9 млн пикселей — это 4K).
+    // На телефоне — до 2×: на глаз так же чётко, что и 3×, а работы видеокарте в 2,25 раза
+    // меньше, и кадры идут ровнее. Если кадры не успевают (см. adapt), чёткость снижается,
+    // но не ниже 1,5× — ниже уже видны пиксели.
     const dpr = window.devicePixelRatio;
-    const full = Math.min(dpr, 3, Math.sqrt(9_000_000 / Math.max(1, w * h)));
-    this.renderer.setPixelRatio(Math.max(1, Math.min(dpr, 2, full), full * this.quality));
+    const full = Math.min(dpr, PHONE ? 2 : 3, Math.sqrt(9_000_000 / Math.max(1, w * h)));
+    this.renderer.setPixelRatio(Math.max(1, Math.min(full, 1.5), full * this.quality));
     this.renderer.setSize(w, h, false);
 
     const { width, height, cellSize } = this.grid.cfg;

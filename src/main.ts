@@ -114,14 +114,15 @@ try {
   let overtime = false;
   let doubled = false;
   let finished = false;
+  const phaseEl = document.getElementById("phase")!;
   const updateScore = () => {
     const seconds = match.secondsLeft;
-    time.textContent = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
-    document.getElementById("phase")!.textContent = match.overtime
-      ? "Овертайм · ×2 мана"
-      : match.doubleMana
-        ? "×2 мана"
-        : "";
+    // Пишем в страницу только изменения: лишняя запись 20 раз в секунду заставляет
+    // браузер пересчитывать вёрстку и отнимает время у кадра.
+    const clock = Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+    if (time.textContent !== clock) time.textContent = clock;
+    const phase = match.overtime ? "Овертайм · ×2 мана" : match.doubleMana ? "×2 мана" : "";
+    if (phaseEl.textContent !== phase) phaseEl.textContent = phase;
     for (const side of ["player", "enemy"] as const) {
       const el = document.getElementById(scoreId(side))!;
       const text = String(match.crowns[side]);

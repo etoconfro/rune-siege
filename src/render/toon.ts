@@ -1,19 +1,74 @@
 import * as THREE from "three";
 
 /**
- * Мультяшный вид моделей: светлый ободок по краю силуэта и тёмная обводка.
+ * Мультяшный вид моделей: свет пятнами (свет и тень), светлый ободок по краю силуэта
+ * и тёмная обводка.
  * Ничего не знает о правилах игры — только меняет, как рисуются материалы.
  */
+
+let gradient: THREE.DataTexture | undefined;
+/**
+ * Рисованный свет: две ступени — свет и тень — с мягкой кромкой между ними,
+ * как в мультфильме. По x — угол к солнцу (0 — спиной, 1 — лицом).
+ */
+export function toonGradient() {
+  if (gradient) return gradient;
+  const size = 64;
+  const data = new Uint8Array(size * 4);
+  for (let i = 0; i < size; i++) {
+    const x = i / (size - 1);
+    // Тень 0,5, свет 1,0. Кромка около угла 70° к солнцу, шириной в пару тонов.
+    const t = Math.min(1, Math.max(0, (x - 0.56) / 0.06));
+    const tone = 0.5 + 0.5 * t * t * (3 - 2 * t);
+    data.set([tone * 255, tone * 255, tone * 255, 255], i * 4);
+  }
+  gradient = new THREE.DataTexture(data, size, 1, THREE.RGBAFormat);
+  gradient.magFilter = gradient.minFilter = THREE.LinearFilter;
+  gradient.needsUpdate = true;
+  return gradient;
+}
+
+type Lit = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial | THREE.MeshPhongMaterial;
+const lit = (m: THREE.Material): m is Lit =>
+  m instanceof THREE.MeshStandardMaterial ||
+  m instanceof THREE.MeshLambertMaterial ||
+  m instanceof THREE.MeshPhongMaterial;
+
+/**
+ * Мультяшная копия материала: та же краска и текстура, но свет ложится пятнами
+ * (свет и тень), а не плавным переходом. Уже мультяшный материал просто копируется.
+ */
+export function celMaterial(source: THREE.Material): THREE.Material {
+  if (source.userData.cel || !lit(source)) {
+    const copy = source.clone();
+    copy.userData = { ...source.userData };
+    return copy;
+  }
+  const m = new THREE.MeshToonMaterial({
+    name: source.name,
+    color: source.color,
+    map: source.map,
+    alphaMap: source.alphaMap,
+    alphaTest: source.alphaTest,
+    emissive: source.emissive,
+    emissiveMap: source.emissiveMap,
+    emissiveIntensity: source.emissiveIntensity,
+    normalMap: "normalMap" in source ? source.normalMap : null,
+    vertexColors: source.vertexColors,
+    transparent: source.transparent,
+    opacity: source.opacity,
+    side: source.side,
+    depthWrite: source.depthWrite,
+    gradientMap: toonGradient(),
+  });
+  m.userData = { ...source.userData, cel: true };
+  return m;
+}
 
 /** Светлый ободок по краю силуэта, сильнее сверху — будто фигуру подсвечивает небо. */
 export function addRim(material: THREE.Material, strength = 0.55) {
   if (material.userData.rim) return material;
-  if (
-    !(material instanceof THREE.MeshLambertMaterial) &&
-    !(material instanceof THREE.MeshStandardMaterial) &&
-    !(material instanceof THREE.MeshPhongMaterial)
-  )
-    return material;
+  if (!lit(material) && !(material instanceof THREE.MeshToonMaterial)) return material;
   material.userData.rim = strength;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.rimStrength = { value: strength };
@@ -26,7 +81,7 @@ export function addRim(material: THREE.Material, strength = 0.55) {
           float edge = 1.0 - clamp(dot(normal, viewDir), 0.0, 1.0);
           float rim = smoothstep(0.55, 0.85, edge) * (0.45 + 0.55 * clamp(normal.y + 0.4, 0.0, 1.0));
           float luma = dot(outgoingLight,vec3(0.213,0.715,0.072));
-          outgoingLight = max(vec3(0.),mix(vec3(luma),outgoingLight,1.09));
+          outgoingLight = max(vec3(0.),mix(vec3(luma),outgoingLight,1.16));
           outgoingLight += vec3(1.0, 0.95, 0.85) * rim * rimStrength;
         }
         #include <opaque_fragment>`,
@@ -76,7 +131,7 @@ let outlineMaterial: THREE.ShaderMaterial | undefined;
 export function outlineMaterialFor() {
   outlineMaterial ??= new THREE.ShaderMaterial({
     side: THREE.BackSide,
-    uniforms: { thickness: { value: 0.028 }, color: { value: new THREE.Color(0x1c130e) } },
+    uniforms: { thickness: { value: 0.04 }, color: { value: new THREE.Color(0x1a110c) } },
     vertexShader: `
       #include <common>
       #include <skinning_pars_vertex>
@@ -116,6 +171,9 @@ export function toonify(root: THREE.Object3D) {
   });
   for (const mesh of meshes) {
     mesh.userData.toon = true;
+    if (Array.isArray(mesh.material))
+      mesh.material = mesh.material.map((m) => (m.userData.cel ? m : celMaterial(m)));
+    else if (!mesh.material.userData.cel) mesh.material = celMaterial(mesh.material);
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const m of materials) addRim(m);
     if (mesh.userData.noOutline || materials.some((m) => m.transparent)) continue;
