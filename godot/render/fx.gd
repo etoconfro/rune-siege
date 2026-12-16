@@ -10,6 +10,9 @@ static var _textures := {}
 static var _sprite_cache := {}
 
 
+static var _puff_shader: Shader = preload("res://render/fire_puff.gdshader")
+
+
 static func _unshaded(c: Color, alpha := 1.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -282,23 +285,9 @@ static func explosion(parent: Node, pos: Vector3, radius: float) -> void:
 	rocks.scale_amount_max = 1.35
 	parent.add_child(rocks)
 	rocks.finished.connect(rocks.queue_free)
-	flash(parent, pos + Vector3(0, 0.6, 0), Color("#ffd27a"), radius * 2.6, 0.35)
-	var fire := MeshInstance3D.new()
-	var disk := QuadMesh.new()
-	disk.size = Vector2.ONE * radius * 2
-	fire.mesh = disk
-	fire.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var flare := ShaderMaterial.new()
-	flare.shader = preload("res://render/blast.gdshader")
-	flare.render_priority = 1
-	fire.material_override = flare
-	fire.position = pos + Vector3.UP * 0.65
-	parent.add_child(fire)
-	fire.global_basis = parent.get_viewport().get_camera_3d().global_basis
-	var burn := fire.create_tween()
-	burn.tween_method(func(v): fire.set_instance_shader_parameter("age", v), 0.0, 1.0, 0.52)
-	burn.tween_callback(fire.queue_free)
-	smoke(parent, pos + Vector3(0, 0.6, 0), Color(0.3, 0.27, 0.27), 14, 1.4, 1.5, radius * 0.4)
+	flash(parent, pos + Vector3(0, 0.8, 0), Color("#ffb24a"), radius * 1.5, 0.12)
+	fireball(parent, pos, radius)
+	dust(parent, pos, radius * 0.9)
 	sparks(parent, pos + Vector3(0, 0.4, 0), Color("#ffb347"), 18, 7.0)
 	ring(parent, pos, Color("#ffd9a0"), radius * 0.2, radius * 1.25, 0.46, 1.0)
 	var light := OmniLight3D.new()
@@ -325,6 +314,41 @@ static func explosion(parent: Node, pos: Vector3, radius: float) -> void:
 	st.tween_interval(3.0)
 	st.tween_method(func(v): sm.set_shader_parameter("fade", v), 1.0, 0.0, 1.5)
 	st.tween_callback(scorch.queue_free)
+
+
+## Огненный гриб: клубы раздуваются, поднимаются, остывают до дыма и тают.
+static func fireball(parent: Node, pos: Vector3, radius: float) -> void:
+	var puffs := [[Vector2.ZERO, 0.62, 1.05, 1.0]]
+	for i in 7:
+		var a := TAU * i / 7.0 + randf() * 0.4
+		puffs.append([Vector2(cos(a), sin(a)) * radius * randf_range(0.38, 0.55), 0.32, randf_range(0.6, 0.78), randf_range(0.75, 0.95)])
+	for i in 3:
+		var a := TAU * i / 3.0 + 0.5
+		puffs.append([Vector2(cos(a), sin(a)) * radius * 0.2, 1.0, randf_range(0.55, 0.7), randf_range(1.05, 1.25)])
+	for p in puffs:
+		var ball := MeshInstance3D.new()
+		var mesh := SphereMesh.new()
+		mesh.radial_segments = 14
+		mesh.rings = 8
+		ball.mesh = mesh
+		var m := ShaderMaterial.new()
+		m.shader = _puff_shader
+		ball.material_override = m
+		ball.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ball.set_instance_shader_parameter("seed", randf() * 10.0)
+		var off: Vector2 = p[0]
+		ball.position = pos + Vector3(off.x, radius * p[1], off.y)
+		ball.scale = Vector3.ONE * 0.05
+		parent.add_child(ball)
+		var size: float = radius * p[2]
+		var life: float = 1.15 * p[3]
+		var t := ball.create_tween().set_parallel(true)
+		t.tween_property(ball, "scale", Vector3.ONE * size, 0.2).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_BACK)
+		t.tween_property(ball, "scale", Vector3.ONE * size * 1.25, life - 0.2).set_delay(0.2)
+		t.tween_property(ball, "position:y", ball.position.y + radius * (0.5 + p[1]), life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+		t.tween_property(ball, "position", ball.position + Vector3(off.x, 0, off.y) * 0.35, life).set_ease(Tween.EASE_OUT)
+		t.tween_method(func(v): ball.set_instance_shader_parameter("age", v), 0.0, 1.0, life).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_SINE)
+		t.chain().tween_callback(ball.queue_free)
 
 
 ## Падение башни: осколки кристалла, взрыв, клубы пыли и столб дыма.

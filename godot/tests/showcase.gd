@@ -2,7 +2,7 @@
 ## обелиск, общий вид боя. Нужна, чтобы оценивать модели и анимации без игры.
 ##   SHOTS=/папка godot --path godot -s tests/showcase.gd
 ## Сохраняет в SHOTS: units-idle.png, units-walk.png, units-attack.png, towers.png,
-## battle.png, прицелы place-*, появление arrival-*, поворот turn, полёт fire, взрыв blast
+## battle.png, прицелы place-*, появление arrival-*, поворот turn, полёт fire, взрыв blast и blast-late
 ## и общий лист showcase.png. Запуск через pnpm godot:showcase.
 extends SceneTree
 
@@ -175,6 +175,8 @@ func _fire() -> void:
 	Fx.explosion(arena, pos, radius)
 	await create_timer(0.17).timeout
 	await _save("blast.png")
+	await create_timer(0.35).timeout
+	await _save("blast-late.png")
 
 
 func _arrival() -> void:
