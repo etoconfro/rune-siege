@@ -2,7 +2,8 @@
 ## обелиск, общий вид боя. Нужна, чтобы оценивать модели и анимации без игры.
 ##   SHOTS=/папка godot --path godot -s tests/showcase.gd
 ## Сохраняет в SHOTS: units-idle.png, units-walk.png, units-attack.png, towers.png,
-## battle.png и общий лист showcase.png. Запуск через pnpm godot:showcase.
+## battle.png, прицелы place-*, появление arrival-*, поворот turn, полёт fire, взрыв blast
+## и общий лист showcase.png. Запуск через pnpm godot:showcase.
 extends SceneTree
 
 const UNITS := ["rune-guard", "crossbowman", "stone-golem", "rat-pack", "griffin"]
@@ -30,6 +31,7 @@ func _init() -> void:
 	arena.name = "Arena"
 	root.add_child(arena)
 	await process_frame
+	arena.sync_towers(Simulation.new(0))
 	var shots: Array[String] = []
 	for pose in ["idle", "walk", "attack"]:
 		shots.append(await _units(pose))
@@ -64,7 +66,9 @@ func _camera(center: Vector3, size: float) -> void:
 
 
 func _save(name: String) -> String:
-	await RenderingServer.frame_post_draw
+	# Даже у закрытого другим окном приложения нужен свежий кадр.
+	await process_frame
+	RenderingServer.force_draw(false)
 	var path := out.path_join(name)
 	root.get_texture().get_image().save_png(path)
 	return path
@@ -87,7 +91,7 @@ func _units(pose: String) -> String:
 				f.side = row[0]
 				f.card = Cards.by_id(id)
 				f.max_hp = 100
-				f.hp = 100
+				f.hp = 63 if pose == "attack" else 100
 				f.speed = f.card["unit"]["speed"]
 				f.member = k
 				f.pos = SimPos.new(-7.2 + i * 3.6 + ((k - 1) * 0.84 if count > 1 else 0.0), -(row[1] + (k % 2) * 0.5))
@@ -115,6 +119,9 @@ func _units(pose: String) -> String:
 
 
 func _towers() -> String:
+	var sim := Simulation.new(0)
+	sim.towers[1].hp *= 0.65
+	arena.sync_towers(sim)
 	_camera(Vector3(0, 2.0, 11.5), 12.0)
 	for n in 30:
 		await process_frame

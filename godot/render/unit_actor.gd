@@ -112,20 +112,21 @@ func setup(u: Fighter, preview_only := false) -> void:
 	ring.material_override = rm
 	ring.set_instance_shader_parameter("tint", Color(SIDE_COLOR[side], 0.74))
 	ring.set_instance_shader_parameter("foot", true)
-	ring.position.y = 0.03
+	ring.position.y = 0.10
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(ring)
 	_bar = MeshInstance3D.new()
 	var bq := QuadMesh.new()
-	bq.size = Vector2(1.0 if card_id != "rat-pack" else 0.6, 0.16)
+	bq.size = Vector2(1.19, 0.198) if not _rat else Vector2(0.72, 0.16)
 	_bar.mesh = bq
 	var bm := ShaderMaterial.new()
 	bm.shader = _bar_shader
 	bm.render_priority = 10
 	_bar.material_override = bm
+	_bar.set_instance_shader_parameter("aspect", bq.size.x/bq.size.y)
 	_bar.set_instance_shader_parameter("tint", SIDE_COLOR[side].lightened(0.15))
 	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_bar.position.y = _height + 0.35 + (GriffinModel.ALTITUDE - 0.6 if card_id == "griffin" else 0.0)
+	_bar.position.y = _height + (1.36 if _rat else 1.4)
 	_bar.visible = false
 	add_child(_bar)
 
@@ -183,6 +184,12 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 		_flash = maxf(0.0, _flash - delta * 7.0)
 		Toon.flash(_model, _flash)
 	_bar.visible = u.hp < u.max_hp
+	# При взгляде сверху крылья на взмахе и голова наклонившегося голема
+	# выступают за обычный силуэт в разных направлениях.
+	if _griffin:
+		_bar.position.y = GriffinModel.ALTITUDE + 3.2 + 2.0 * maxf(-cos(_heading), 0.0)
+	elif card_id == "stone-golem":
+		_bar.position.y = _height + 1.44 + 1.64 * maxf(cos(_heading), 0.0)
 	_bar.set_instance_shader_parameter("fill", u.hp / u.max_hp)
 	if not _landed or now_tick <= u.deploy_until:
 		_arrive(u, now_tick + fraction)

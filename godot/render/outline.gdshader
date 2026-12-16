@@ -3,11 +3,11 @@
 shader_type spatial;
 render_mode unshaded, depth_test_disabled, depth_draw_never, cull_disabled, shadows_disabled, fog_disabled;
 
-uniform sampler2D depth_tex : hint_depth_texture, filter_nearest;
+uniform sampler2D depth_tex : hint_depth_texture, filter_nearest, repeat_disable;
 // Тёмно-коричневый 0x1a110c, как обводка в браузере (уже в линейном виде).
 uniform vec3 line_color = vec3(0.010, 0.0056, 0.0037);
 uniform float threshold = 0.35;
-uniform float width_px = 1.6;
+uniform float width_px = 1.35;
 
 void vertex() {
 	POSITION = vec4(VERTEX.xy, 1.0, 1.0);
@@ -31,5 +31,5 @@ void fragment() {
 	}
 	float a = smoothstep(threshold, threshold * 1.6, e);
 	ALBEDO = line_color;
-	ALPHA = a * 0.85;
+	ALPHA = a * 0.82;
 }
