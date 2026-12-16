@@ -13,7 +13,7 @@
       "attackRadius": 0.38,
       "aggroRadius": 4,
       "cooldownTicks": 24,
-      "radius": 0.62,
+      "radius": 0.7,
       "movement": "ground",
       "attacks": "ground",
       "deploySeconds": 1
@@ -33,7 +33,7 @@
       "attackRadius": 4.5,
       "aggroRadius": 6,
       "cooldownTicks": 24,
-      "radius": 0.58,
+      "radius": 0.65,
       "movement": "ground",
       "attacks": "both",
       "deploySeconds": 1
@@ -53,7 +53,7 @@
       "attackRadius": 0.31,
       "aggroRadius": 0,
       "cooldownTicks": 30,
-      "radius": 0.82,
+      "radius": 0.92,
       "movement": "ground",
       "attacks": "ground",
       "deploySeconds": 2
@@ -73,7 +73,7 @@
       "attackRadius": 0.27,
       "aggroRadius": 3,
       "cooldownTicks": 14,
-      "radius": 0.42,
+      "radius": 0.47,
       "movement": "ground",
       "attacks": "ground",
       "deploySeconds": 1
@@ -93,7 +93,7 @@
       "attackRadius": 1.88,
       "aggroRadius": 5,
       "cooldownTicks": 22,
-      "radius": 0.7,
+      "radius": 0.78,
       "movement": "air",
       "attacks": "both",
       "deploySeconds": 1

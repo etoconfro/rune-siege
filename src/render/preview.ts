@@ -12,6 +12,7 @@ export function installPreview(
   fx: Effects,
   color: number,
   crystalHeight: number,
+  unitSize: number,
 ) {
   const center = new THREE.Vector3().copy(simToWorld({ x: 0, y: 4.5 }));
   const top = center.clone().setY(crystalHeight);
@@ -28,6 +29,7 @@ export function installPreview(
   if (rubble) rubble.position.copy(center);
   if (golem) {
     golem.body.position.copy(center);
+    golem.body.scale.multiplyScalar(unitSize);
     golem.body.position.z += 1.55;
     golem.body.rotation.y = Math.PI;
   }
@@ -95,7 +97,7 @@ export function installPreview(
     }
     if (key === "2" && golem) {
       golem.update(dt, false, attack);
-      indicators.shadow(golem.body.position, 1.18, false);
+      indicators.shadow(golem.body.position, 1.18 * unitSize, false);
     }
     for (const { actor, root, pose, sign, r } of guards) {
       if (!root.visible) continue;
@@ -117,8 +119,8 @@ export function installPreview(
       if (r.tilt) tumble(pose, r, 0, false);
       if (landed) fx.dust(root.position, 9, 1.25);
       const scale = death ? deathScale(elapsed) : 1;
-      root.scale.setScalar(scale);
-      indicators.shadow(root.position, (0.74 * scale) / (1 + r.lift * 0.35), false);
+      root.scale.setScalar(scale * unitSize);
+      indicators.shadow(root.position, (0.74 * unitSize * scale) / (1 + r.lift * 0.35), false);
       if (!scale) {
         fx.soul(root.position, "enemy");
         fx.puff(root.position, 8);
