@@ -13,6 +13,25 @@ import { Lockstep } from "./net/lockstep";
 import type { Side } from "./shared/grid";
 
 declare const __APP_VERSION__: string;
+declare const __BUILD_ID__: string;
+
+/**
+ * GitHub Pages разрешает браузеру 10 минут показывать старую страницу, не спрашивая сайт.
+ * Поэтому при запуске сверяем метку сборки с build.json на сайте и, если вышла новая,
+ * один раз перезагружаемся (перезагрузка заново спрашивает страницу у сайта).
+ */
+function checkFreshBuild() {
+  if (import.meta.env.DEV) return;
+  fetch(`${import.meta.env.BASE_URL}build.json`, { cache: "no-store" })
+    .then((res) => res.json() as Promise<{ id?: string }>)
+    .then(({ id }) => {
+      if (!id || id === __BUILD_ID__ || sessionStorage.getItem("reloaded-for") === id) return;
+      sessionStorage.setItem("reloaded-for", id);
+      location.reload();
+    })
+    .catch(() => {});
+}
+checkFreshBuild();
 
 const time = document.getElementById("time")!;
 const info = document.getElementById("cell-info")!;
