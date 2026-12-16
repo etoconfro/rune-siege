@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { INPUT_DELAY, Lockstep, type Frame } from "./lockstep";
 import { Simulation } from "../sim/units";
+import { cards } from "../sim/cards";
 import { ArenaGrid } from "../shared/grid";
 
 /** Два клиента, связанные «сетью» с ручной доставкой кадров. */
@@ -45,6 +46,13 @@ describe("онлайн шаг в шаг", () => {
     const seed = 1234;
     const a = new Simulation(new ArenaGrid(), seed);
     const b = new Simulation(new ArenaGrid(), seed);
+    // Одинаковые руки у обеих копий: бойцы точно выйдут на поле, при любой колоде.
+    const card = (id: string) => cards.find((c) => c.id === id)!;
+    for (const s of [a, b]) {
+      s.players.player.hand[0] = card("rune-guard");
+      s.players.player.hand[1] = card("crossbowman");
+      s.players.enemy.hand[2] = card("rune-guard");
+    }
     for (let i = 0; i < 400; i++) {
       if (i === 10) host.play({ type: "play_card", handIndex: 0, pos: { x: -4.5, y: -6.5 } });
       if (i === 12) guest.play({ type: "play_card", handIndex: 2, pos: { x: 4.5, y: 6.5 } });

@@ -10,6 +10,8 @@ const MAP := {
 	"spawn-griffin": [["wings"], 0.5],
 	"spawn-rune-obelisk": [["spawn-obelisk"], 0.42],
 	"spawn-rat-pack": [["bite"], 0.3],
+	"spawn-fire-mage": [["spawn-obelisk"], 0.35],
+	"attack-fire-mage": [["gust"], 0.2],
 	"attack-rune-guard": [["sword-1", "sword-2"], 0.32],
 	"attack-rat-pack": [["bite"], 0.3],
 	"attack-stone-golem": [["golem-hit-1", "golem-hit-2"], 0.5],

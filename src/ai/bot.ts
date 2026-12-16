@@ -104,13 +104,15 @@ export class Bot {
     if (cluster) index = rune;
     else if (threat?.card.id === "stone-golem")
       index = pick("rune-obelisk", "griffin", "crossbowman", "rat-pack", "rune-guard");
-    else if (threat?.movement === "air") index = pick("rune-obelisk", "crossbowman", "griffin");
-    else if (threat?.card.id === "rat-pack") index = pick("rune-guard", "crossbowman", "rat-pack");
+    else if (threat?.movement === "air")
+      index = pick("rune-obelisk", "crossbowman", "fire-mage", "griffin");
+    else if (threat?.card.id === "rat-pack")
+      index = pick("fire-mage", "rune-guard", "crossbowman", "rat-pack");
     // Голем принимает выстрелы арбалетчика на себя и идёт в контратаку.
     else if (threat?.card.id === "crossbowman")
       index = pick("stone-golem", "rune-guard", "rat-pack", "crossbowman");
     else if (threat)
-      index = pick("rune-obelisk", "crossbowman", "rat-pack", "rune-guard", "griffin");
+      index = pick("rune-obelisk", "crossbowman", "fire-mage", "rat-pack", "rune-guard", "griffin");
     else if (this.supportLane)
       index = hand.findIndex(
         (card) => card.type === "unit" && card.target === "any" && card.cost <= mana,
@@ -165,7 +167,7 @@ export class Bot {
       const gap =
         card.type === "building"
           ? rules.obeliskGap
-          : card.id === "crossbowman"
+          : card.id === "crossbowman" || card.id === "fire-mage"
             ? rules.supportGap
             : 0;
       // Нижний левый угол здания у игрока на один ряд дальше от реки, чем ближняя грань.

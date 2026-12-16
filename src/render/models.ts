@@ -52,6 +52,15 @@ const units: Record<string, UnitModel> = {
     death: "Death_A",
     attack: "2H_Ranged_Shoot",
   },
+  "fire-mage": {
+    file: "mage",
+    height: 2.2,
+    idle: "2H_Melee_Idle",
+    walk: "Walking_A",
+    walkSpeed: 1,
+    death: "Death_A",
+    attack: "Spellcast_Shoot",
+  },
   "rat-pack": {
     file: "rat",
     height: 0.95,
@@ -82,6 +91,9 @@ const hidden = new Set([
   "Knife",
   "Throwable",
   "1H_Crossbow",
+  "Spellbook",
+  "Spellbook_open",
+  "1H_Wand",
 ]);
 
 // У KayKit жёсткие детали подвешены к костям, собственной анимации у них нет.

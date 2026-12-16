@@ -8,6 +8,7 @@ const paths: Record<string, string> = {
   "fire-rune": "M16 2Q18 10 11 13L9 8C-5 30 28 38 27 18L23 10 21 16Z M16 28q-7-3 0-11 7 8 0 11Z",
   "rune-guard": "M16 2 28 7v9q0 8-12 14Q4 24 4 16V7Z M16 8v15m-6-10 6-5 6 5m-12 4 6 5 6-5",
   crossbowman: "M4 20Q16-5 28 20L16 25Z M16 29V3m-4 5 4-5 4 5",
+  "fire-mage": "M6 30 16 4l10 26Z M16 4V1 M10 18h12 M16 22q-4 3 0 6 4-3 0-6Z",
   "stone-golem":
     "M10 4h12l2 10-8 5-8-5Z M12 11h2m4 0h2 M6 15l7 6-2 7H2l1-10Z M26 15l-7 6 2 7h9l-1-10Z",
   "rat-pack":
@@ -23,6 +24,7 @@ const art = new Set([
   "griffin",
   "rune-obelisk",
   "fire-rune",
+  "fire-mage",
 ]);
 
 /** Адрес обложки карты или undefined, если её нет. */

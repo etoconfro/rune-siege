@@ -86,7 +86,7 @@ it("заменяет только сыгранный слот и возвращ�
   }
 });
 
-it("перемешивает семь карт и один повтор воспроизводимо для обеих сторон", () => {
+it("перемешивает восемь карт воспроизводимо для обеих сторон", () => {
   const deal = (seed: number) => new Simulation(grid, seed).players;
   expect(deal(73)).toEqual(deal(73));
   expect(deal(73)).not.toEqual(deal(74));

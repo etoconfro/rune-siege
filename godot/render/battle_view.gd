@@ -13,6 +13,7 @@ const GOLD := Color("#ffc93a")
 ## Огоньки души погибшего, как soul в браузере.
 const SOUL := {"player": Color("#8cc4ff"), "enemy": Color("#ffa08c")}
 const WIND := Color("#3fe0c8")
+const FIRE := Color("#ff7a1a")
 
 var sim: Simulation
 var bots: Array
@@ -139,7 +140,12 @@ func _on_events(spells_before: Dictionary) -> void:
 				var shot: Dictionary = e["shot"]
 				if shot["target"].kind == "tower":
 					arena.tower_hit(sim.towers.find(shot["target"]))
-				Fx.burst(self, _target_point(shot["target"]), _shot_color(shot), 10, 0.25)
+				if shot["source"].splash_radius > 0.0:
+					# Огненный шар мага взрывается на земле под целью, задевая соседей.
+					var at := _target_point(shot["target"])
+					Fx.mage_blast(self, Vector3(at.x, 0.05, at.z), shot["source"].splash_radius)
+				else:
+					Fx.burst(self, _target_point(shot["target"]), _shot_color(shot), 10, 0.25)
 				if shot["source"].kind != "tower":
 					sound.emit("impact")
 			"blast":
@@ -250,6 +256,8 @@ func _shot_color(shot: Dictionary) -> Color:
 		return GOLD
 	if src.card.get("id") == "griffin":
 		return WIND
+	if src.card.get("id") == "fire-mage":
+		return FIRE
 	return Color("#fff0c8")
 
 
@@ -281,8 +289,14 @@ func _sync_shots(alpha: float, now: int) -> void:
 		var node: Node3D = _shots.get(s["id"])
 		var src: Fighter = s["source"]
 		var bolt: bool = src.kind == "unit" and src.card["id"] == "crossbowman"
+		var fire: bool = src.splash_radius > 0.0
 		if node == null:
-			node = Fx.bolt() if bolt else Fx.orb(_shot_color(s), 0.22 if src.kind == "tower" else 0.26)
+			if bolt:
+				node = Fx.bolt()
+			elif fire:
+				node = Fx.mage_fireball()
+			else:
+				node = Fx.orb(_shot_color(s), 0.22 if src.kind == "tower" else 0.26)
 			node.set_meta("from", _source_point(src))
 			add_child(node)
 			_shots[s["id"]] = node
@@ -292,6 +306,8 @@ func _sync_shots(alpha: float, now: int) -> void:
 		var p := a.lerp(b, t)
 		if bolt:
 			p.y += sin(t * PI) * minf(0.3, a.distance_to(b) * 0.045) * 4.0
+		elif fire:
+			p.y += sin(t * PI) * minf(1.4, a.distance_to(b) * 0.22)
 		var dir := b - a
 		node.position = p
 		if dir.length() > 0.01:

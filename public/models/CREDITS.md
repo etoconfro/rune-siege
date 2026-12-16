@@ -2,13 +2,13 @@
 
 Все модели — CC0 (общественное достояние). Указывать авторов не обязательно, но мы указываем.
 
-| Папка / файл                                 | Источник                                                                                                             | Автор                                                        | Лицензия |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | -------- |
-| `units/knight.glb`, `units/rogue_hooded.glb` | [KayKit Character Pack: Adventurers 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0      |
-| Башни и руины в `buildings/`, `decor/`       | [KayKit Medieval Hexagon Pack 1.0](https://github.com/KayKit-Game-Assets/KayKit-Medieval-Hexagon-Pack-1.0)           | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0      |
-| `units/rat.glb`                              | [Rat на poly.pizza](https://poly.pizza/m/iltq5bVNaV)                                                                 | Quaternius, [quaternius.com](https://quaternius.com)         | CC0      |
-| `units/stone-golem.glb`                      | [Ultimate Monsters — Yeti](https://poly.pizza/m/ceRHrn8HHE)                                                          | Quaternius (анимации), RUNE SIEGE (геометрия)                | CC0      |
-| `buildings/neutral/statue_obelisk.glb`       | [Nature Kit 2.1](https://kenney.nl/assets/nature-kit)                                                                | Kenney                                                       | CC0      |
+| Папка / файл                                                                                        | Источник                                                                                                             | Автор                                                        | Лицензия |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ | -------- |
+| `units/knight.glb`, `units/rogue_hooded.glb`, `units/mage.glb` (мантия перекрашена в огненные тона) | [KayKit Character Pack: Adventurers 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0      |
+| Башни и руины в `buildings/`, `decor/`                                                              | [KayKit Medieval Hexagon Pack 1.0](https://github.com/KayKit-Game-Assets/KayKit-Medieval-Hexagon-Pack-1.0)           | Kay Lousberg, [kaylousberg.com](https://www.kaylousberg.com) | CC0      |
+| `units/rat.glb`                                                                                     | [Rat на poly.pizza](https://poly.pizza/m/iltq5bVNaV)                                                                 | Quaternius, [quaternius.com](https://quaternius.com)         | CC0      |
+| `units/stone-golem.glb`                                                                             | [Ultimate Monsters — Yeti](https://poly.pizza/m/ceRHrn8HHE)                                                          | Quaternius (анимации), RUNE SIEGE (геометрия)                | CC0      |
+| `buildings/neutral/statue_obelisk.glb`                                                              | [Nature Kit 2.1](https://kenney.nl/assets/nature-kit)                                                                | Kenney                                                       | CC0      |
 
 Тексты лицензий лежат рядом в `LICENSE-KayKit-*.txt`, `LICENSE-Quaternius-Monsters.txt` и `LICENSE-Kenney-Nature.txt`.
 

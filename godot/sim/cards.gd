@@ -16,12 +16,15 @@ static func by_id(id: String) -> Dictionary:
 	return {}
 
 
-## Одинаковый восьмой слот для обеих сторон, разный порядок после тасовки.
+## Колода из 8 карт, одинаковая для обеих сторон, разный порядок после тасовки.
+## repeat: "none" — карт уже восемь; "seeded" — случайный повтор; id — повтор этой карты.
 static func match_deck(random: SeededRandom) -> Array:
 	var rules: Dictionary = SimCore.data("deck")
 	var ids: Array = rules["cards"].duplicate()
-	var extra = ids[random.int_below(ids.size())] if rules["repeat"] == "seeded" else rules["repeat"]
-	ids.append(extra)
+	if rules["repeat"] == "seeded":
+		ids.append(ids[random.int_below(ids.size())])
+	elif rules["repeat"] != "none":
+		ids.append(rules["repeat"])
 	var deck := []
 	for id in ids:
 		deck.append(by_id(id))

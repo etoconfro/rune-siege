@@ -288,9 +288,27 @@ func _impacts(now: int) -> void:
 			continue
 		_damage(shot["target"], shot["damage"])
 		events.append({"type": "impact", "shot": shot, "lethal": shot["target"].hp == 0})
+		if shot["source"].splash_radius > 0.0:
+			_splash(shot, shot["source"].splash_radius)
 		if match_state.result != "":
 			break
 	projectiles.resize(live)
+
+
+## Огненный шар задевает врагов рядом с целью: бойцов и здания, но не башни.
+func _splash(shot: Dictionary, r: float) -> void:
+	var source: Fighter = shot["source"]
+	var target: Fighter = shot["target"]
+	var hit := []
+	for u in units:
+		if u != target and u.hp != 0 and u.side != source.side and source.can_hit(u.movement) and u.in_radius(target.pos, r):
+			hit.append(u)
+	for b in buildings:
+		if b != target and b.hp != 0 and b.side != source.side and source.can_hit("ground") and b.in_radius(target.pos, r):
+			hit.append(b)
+	for other in hit:
+		_damage(other, shot["damage"])
+		events.append({"type": "splash", "shot": shot, "target": other, "lethal": other.hp == 0})
 
 
 func _end_of_tick() -> void:

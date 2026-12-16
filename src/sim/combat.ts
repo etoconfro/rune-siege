@@ -18,6 +18,8 @@ export interface Fighter {
   readonly attacks: Attacks;
   readonly damage: number;
   readonly projectileSpeed?: number;
+  /** Снаряд задевает врагов в этом радиусе вокруг цели (огненный маг). */
+  readonly splashRadius?: number;
   readonly attackRadius: number;
   readonly cooldownTicks: number;
   hp: number;

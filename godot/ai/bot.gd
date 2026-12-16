@@ -95,14 +95,14 @@ func decide(sim: Simulation) -> Array:
 	elif threat_id == "stone-golem":
 		index = pick.call(["rune-obelisk", "griffin", "crossbowman", "rat-pack", "rune-guard"])
 	elif threat != null and threat.movement == "air":
-		index = pick.call(["rune-obelisk", "crossbowman", "griffin"])
+		index = pick.call(["rune-obelisk", "crossbowman", "fire-mage", "griffin"])
 	elif threat_id == "rat-pack":
-		index = pick.call(["rune-guard", "crossbowman", "rat-pack"])
+		index = pick.call(["fire-mage", "rune-guard", "crossbowman", "rat-pack"])
 	elif threat_id == "crossbowman":
 		# Голем принимает выстрелы арбалетчика на себя и идёт в контратаку.
 		index = pick.call(["stone-golem", "rune-guard", "rat-pack", "crossbowman"])
 	elif threat != null:
-		index = pick.call(["rune-obelisk", "crossbowman", "rat-pack", "rune-guard", "griffin"])
+		index = pick.call(["rune-obelisk", "crossbowman", "fire-mage", "rat-pack", "rune-guard", "griffin"])
 	elif _support_lane != "":
 		for i in hand.size():
 			if _is_attacker(hand[i]) and hand[i]["cost"] <= mana:
@@ -148,7 +148,7 @@ func decide(sim: Simulation) -> Array:
 		var gap := 0
 		if card["type"] == "building":
 			gap = int(_rules["obeliskGap"])
-		elif card["id"] == "crossbowman":
+		elif card["id"] == "crossbowman" or card["id"] == "fire-mage":
 			gap = int(_rules["supportGap"])
 		# Нижний левый угол здания у игрока на один ряд дальше от реки, чем ближняя грань.
 		var offset := int(card["building"]["size"]) - 1 if side == "player" and card["type"] == "building" else 0

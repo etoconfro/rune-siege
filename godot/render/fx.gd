@@ -487,6 +487,39 @@ static func orb(color: Color, r: float) -> Node3D:
 	return n
 
 
+## Огненный шар мага в полёте: горячее ядро, оранжевое свечение и огненный хвост.
+static func mage_fireball() -> Node3D:
+	var n := orb(Color("#ff7a1a"), 0.38)
+	var flames := CPUParticles3D.new()
+	flames.amount = 18
+	flames.lifetime = 0.32
+	flames.local_coords = false
+	var q := QuadMesh.new()
+	q.size = Vector2(0.55, 0.55)
+	flames.mesh = q
+	flames.material_override = sprite_material("fire", true)
+	flames.color_ramp = _ramp([Color("#fff3b0"), Color("#ff9a2a"), Color(0.8, 0.2, 0.05, 0.0)])
+	flames.gravity = Vector3.UP * 1.5
+	flames.initial_velocity_min = 0.2
+	flames.initial_velocity_max = 0.6
+	flames.spread = 180
+	var curve := Curve.new()
+	curve.add_point(Vector2(0, 1))
+	curve.add_point(Vector2(1, 0.2))
+	flames.scale_amount_curve = curve
+	flames.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	n.add_child(flames)
+	return n
+
+
+## Попадание огненного шара мага: вспышка, небольшой огненный клуб, искры и кольцо.
+static func mage_blast(parent: Node, pos: Vector3, radius: float) -> void:
+	flash(parent, pos + Vector3(0, 0.6, 0), Color("#ffb24a"), radius * 1.3, 0.12)
+	fireball(parent, pos, radius * 0.62)
+	sparks(parent, pos + Vector3(0, 0.3, 0), Color("#ffb347"), 10, 5.0)
+	ring(parent, pos, Color("#ffcf8a"), radius * 0.2, radius, 0.32, 0.85)
+
+
 ## Прицел руны: круг на земле и огненный шар, падающий за время задержки.
 ## Летящий огненный шар. Круга на земле нет: после броска радиус не показываем
 ## ни своему, ни чужому заклинанию.

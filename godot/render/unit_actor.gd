@@ -10,8 +10,9 @@ const SPECS := {
 	"stone-golem": {"file": "stone-golem", "height": 2.9, "idle": "CharacterArmature|Idle", "walk": "CharacterArmature|Walk", "walk_speed": 0.75, "attack": "CharacterArmature|Punch", "death": "CharacterArmature|Death", "ring": 0.98, "scale": 1.2458},
 	"rune-guard": {"file": "knight", "height": 2.25, "idle": "Idle", "walk": "Walking_A", "walk_speed": 1.0, "attack": "1H_Melee_Attack_Chop", "death": "Death_A", "ring": 0.72, "scale": 1.0217},
 	"crossbowman": {"file": "rogue_hooded", "height": 2.15, "idle": "2H_Ranged_Aiming", "walk": "Walking_A", "walk_speed": 1.0, "attack": "2H_Ranged_Shoot", "death": "Death_A", "ring": 0.72, "scale": 1.0696},
+	"fire-mage": {"file": "mage", "height": 2.2, "idle": "Idle", "walk": "Walking_A", "walk_speed": 1.0, "attack": "Spellcast_Shoot", "death": "Death_A", "ring": 0.72, "scale": 1.07, "hat": 0.8},
 }
-const HIDDEN := ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Spike_Shield", "Badge_Shield", "Knife_Offhand", "Knife", "Throwable", "1H_Crossbow"]
+const HIDDEN := ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Spike_Shield", "Badge_Shield", "Knife_Offhand", "Knife", "Throwable", "1H_Crossbow", "Spellbook", "Spellbook_open", "1H_Wand"]
 const SIDE_COLOR := {"player": Color("#3f7dff"), "enemy": Color("#ff4b3a")}
 
 static var _scenes := {}
@@ -49,7 +50,7 @@ var _glowing := false
 static func warm_up() -> void:
 	if _scenes.has("stone-golem"):
 		return
-	for kind in ["rune-guard", "crossbowman", "rat-pack", "griffin", "stone-golem"]:
+	for kind in ["rune-guard", "crossbowman", "fire-mage", "rat-pack", "griffin", "stone-golem"]:
 		for team in ["player", "enemy"]:
 			var actor := UnitActor.new()
 			actor.setup(Fighter.unit(Cards.by_id(kind), 0, team, 0, SimPos.new(0, 0)), true)
@@ -127,6 +128,11 @@ func setup(u: Fighter, preview_only := false) -> void:
 			var n := _model.find_child(name, true, false)
 			if n:
 				n.visible = false
+		# Сверху огромная шляпа мага закрывает всю фигуру — уменьшаем её.
+		if _spec.has("hat"):
+			var hat := _model.find_child("Mage_Hat", true, false) as Node3D
+			hat.scale = Vector3.ONE * float(_spec["hat"])
+			hat.position.y *= 1.2
 		_anim = _model.find_children("*", "AnimationPlayer", true, false)[0]
 		for a in [_spec["idle"], _spec["walk"]]:
 			_anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR

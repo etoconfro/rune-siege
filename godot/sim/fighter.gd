@@ -12,6 +12,8 @@ var attacks: String
 var damage: float
 var has_projectile := false
 var projectile_speed := 0.0
+## Снаряд задевает врагов в этом радиусе вокруг цели (огненный маг); 0 — нет.
+var splash_radius := 0.0
 var attack_radius: float
 var cooldown_ticks: int
 var ready_at := 0
@@ -52,6 +54,8 @@ func _set_stats(stats: Dictionary) -> void:
 	if stats.has("projectileSpeed"):
 		has_projectile = true
 		projectile_speed = stats["projectileSpeed"]
+	if stats.has("splashRadius"):
+		splash_radius = stats["splashRadius"]
 
 
 static func tower(p_slot: Dictionary, p_id: int) -> Fighter:
