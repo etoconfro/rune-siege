@@ -1,0 +1,167 @@
+## Боец на арене: модель, анимации, кольцо стороны и полоска здоровья.
+## Как Actor в src/render/models.ts: ходьба, удар при новом ready_at, смерть.
+class_name UnitActor
+extends Node3D
+
+const UNIT_SIZE := 1.12
+const SPECS := {
+	"stone-golem": {"file": "stone-golem", "height": 2.9, "idle": "CharacterArmature|Idle", "walk": "CharacterArmature|Walk", "walk_speed": 0.75, "attack": "CharacterArmature|Punch", "death": "CharacterArmature|Death", "ring": 0.98, "scale": 1.2458},
+	"rune-guard": {"file": "knight", "height": 2.25, "idle": "Idle", "walk": "Walking_A", "walk_speed": 1.0, "attack": "1H_Melee_Attack_Chop", "death": "Death_A", "ring": 0.72, "scale": 1.0217},
+	"crossbowman": {"file": "rogue_hooded", "height": 2.15, "idle": "2H_Ranged_Aiming", "walk": "Walking_A", "walk_speed": 1.0, "attack": "2H_Ranged_Shoot", "death": "Death_A", "ring": 0.72, "scale": 1.0696},
+	"rat-pack": {"file": "rat", "height": 0.95, "idle": "RatArmature|Rat_Idle", "walk": "RatArmature|Rat_Run", "walk_speed": 1.8, "attack": "RatArmature|Rat_Attack", "death": "RatArmature|Rat_Death", "ring": 0.5, "scale": 0.4741},
+}
+const HIDDEN := ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Spike_Shield", "Badge_Shield", "Knife_Offhand", "Knife", "Throwable", "1H_Crossbow"]
+const SIDE_COLOR := {"player": Color("#3f7dff"), "enemy": Color("#ff4b3a")}
+
+static var _scenes := {}
+static var _bar_shader: Shader = preload("res://render/bar.gdshader")
+static var _ring_shader: Shader = preload("res://render/ring.gdshader")
+
+var id: int
+var card_id: String
+var side: String
+var dead := false
+var dead_time := 0.0
+var _spec: Dictionary
+var _model: Node3D
+var _anim: AnimationPlayer
+var _griffin: GriffinModel
+var _bar: MeshInstance3D
+var _ready_at := 0
+var _attacking := false
+var _heading := 0.0
+var _height := 1.0
+
+
+func setup(u: Fighter) -> void:
+	id = u.id
+	card_id = u.card["id"]
+	side = u.side
+	_ready_at = u.ready_at
+	_heading = 0.0 if side == "enemy" else PI
+	if card_id == "griffin":
+		_griffin = GriffinModel.new()
+		_griffin.setup(side)
+		_model = _griffin
+		_height = 1.9
+		add_child(_model)
+	else:
+		_spec = SPECS[card_id]
+		_model = _load_model(_spec["file"])
+		add_child(_model)
+		for name in HIDDEN:
+			var n := _model.find_child(name, true, false)
+			if n:
+				n.visible = false
+		_anim = _model.find_children("*", "AnimationPlayer", true, false)[0]
+		for a in [_spec["idle"], _spec["walk"]]:
+			_anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR
+		_play(_spec["idle"])
+		_height = _spec["height"] * UNIT_SIZE
+	var ring_size: float = (_spec.get("ring", 0.78)) * UNIT_SIZE * 2.0
+	var ring := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(ring_size, ring_size)
+	q.orientation = PlaneMesh.FACE_Y
+	ring.mesh = q
+	var rm := ShaderMaterial.new()
+	rm.shader = _ring_shader
+	ring.material_override = rm
+	ring.set_instance_shader_parameter("tint", SIDE_COLOR[side])
+	ring.position.y = 0.03
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(ring)
+	_bar = MeshInstance3D.new()
+	var bq := QuadMesh.new()
+	bq.size = Vector2(1.0 if card_id != "rat-pack" else 0.6, 0.16)
+	_bar.mesh = bq
+	var bm := ShaderMaterial.new()
+	bm.shader = _bar_shader
+	bm.render_priority = 10
+	_bar.material_override = bm
+	_bar.set_instance_shader_parameter("tint", SIDE_COLOR[side].lightened(0.15))
+	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bar.position.y = _height + 0.35 + (GriffinModel.ALTITUDE - 0.6 if card_id == "griffin" else 0.0)
+	_bar.visible = false
+	add_child(_bar)
+
+
+## Модель в нужном росте. Масштаб («scale» в SPECS) измерен по позе скелета при обычной
+## отрисовке: рост = height × UNIT_SIZE. В режиме без окна поза не считается, поэтому числа записаны.
+func _load_model(file: String) -> Node3D:
+	if not _scenes.has(file):
+		_scenes[file] = load("res://assets/models/units/%s.glb" % file)
+	var root: Node3D = _scenes[file].instantiate()
+	var holder := Node3D.new()
+	holder.add_child(root)
+	root.scale = Vector3.ONE * float(_spec["scale"])
+	return holder
+
+
+static func _relative(node: Node3D, root: Node3D) -> Transform3D:
+	var t := Transform3D.IDENTITY
+	var n: Node = node
+	while n != root and n is Node3D:
+		t = (n as Node3D).transform * t
+		n = n.get_parent()
+	return t
+
+
+func _play(name: String, once_duration := 0.0) -> void:
+	if _anim == null:
+		return
+	if _anim.current_animation == name and once_duration == 0.0:
+		return
+	_anim.play(name, 0.09)
+	if once_duration > 0.0:
+		var length := _anim.get_animation(name).length
+		_anim.speed_scale = length / once_duration
+	else:
+		_anim.speed_scale = 1.0
+
+
+## Каждый кадр: позиция (уже сглаженная), движение и атака из симуляции.
+func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: float, now_tick: int) -> void:
+	position = world
+	var dir := face_to - world
+	dir.y = 0
+	if dir.length() > 0.001:
+		var want := atan2(dir.x, dir.z)
+		_heading = lerp_angle(_heading, want, minf(1.0, delta * 12.0))
+	_model.rotation.y = _heading
+	_bar.visible = u.hp < u.max_hp
+	_bar.set_instance_shader_parameter("fill", u.hp / u.max_hp)
+	var deploying := now_tick < u.deploy_until
+	scale = Vector3.ONE * (lerpf(0.4, 1.0, 1.0 - float(u.deploy_until - now_tick) / maxf(1.0, u.deploy_ticks)) if deploying else 1.0)
+	if _griffin:
+		_griffin.animate(delta, moving, u.ready_at > _ready_at)
+		_ready_at = u.ready_at
+		return
+	if u.ready_at > _ready_at:
+		_ready_at = u.ready_at
+		_attacking = true
+		_play(_spec["attack"], minf(0.65, _anim.get_animation(_spec["attack"]).length))
+	elif moving or not _attacking or not _anim.is_playing():
+		_attacking = false
+		_play(_spec["walk"] if moving else _spec["idle"])
+		if moving:
+			_anim.speed_scale = clampf(u.speed / _spec["walk_speed"], 0.5, 2.0)
+
+
+func die() -> void:
+	dead = true
+	_bar.visible = false
+	if _griffin:
+		_griffin.die()
+	else:
+		_play(_spec["death"], 0.9)
+
+
+## Тело лежит секунду, потом уходит в землю.
+func update_death(delta: float) -> bool:
+	dead_time += delta
+	if _griffin:
+		_griffin.update_death(delta)
+	if dead_time > 1.0:
+		position.y -= delta * 1.5
+	return dead_time > 1.8
