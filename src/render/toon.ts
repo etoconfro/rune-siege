@@ -25,6 +25,8 @@ export function addRim(material: THREE.Material, strength = 0.55) {
           vec3 viewDir = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vViewPosition);
           float edge = 1.0 - clamp(dot(normal, viewDir), 0.0, 1.0);
           float rim = smoothstep(0.55, 0.85, edge) * (0.45 + 0.55 * clamp(normal.y + 0.4, 0.0, 1.0));
+          float luma = dot(outgoingLight,vec3(0.213,0.715,0.072));
+          outgoingLight = max(vec3(0.),mix(vec3(luma),outgoingLight,1.09));
           outgoingLight += vec3(1.0, 0.95, 0.85) * rim * rimStrength;
         }
         #include <opaque_fragment>`,

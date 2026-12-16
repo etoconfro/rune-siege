@@ -66,3 +66,101 @@ export function turn(current: number, target: number, rate: number, dt: number) 
   if (diff < -Math.PI) diff += Math.PI * 2;
   return current + diff * (1 - Math.exp(-rate * dt));
 }
+
+/** Дуга при постоянной тяжести, затем один короткий отскок. Время в секундах. */
+export function bounce(t: number, flight: number, height: number) {
+  if (t < 0) return 0;
+  if (t > flight) {
+    t -= flight;
+    flight *= 0.32;
+    height *= 0.32 ** 2;
+  }
+  const u = Math.min(1, t / flight);
+  return 4 * height * u * (1 - u);
+}
+
+const smooth = (t: number) => {
+  const u = Math.max(0, Math.min(1, t));
+  return u * u * (3 - 2 * u);
+};
+
+/** Один импульс на модель. Не накапливаем смещения при повторных попаданиях. */
+export class Recoil {
+  x = 0;
+  z = 0;
+  lift = 0;
+  tilt = 0;
+  private start = -Infinity;
+  private dx = 0;
+  private dz = 0;
+  private high = false;
+  private originX = 0;
+  private originZ = 0;
+  private originY = 0;
+  private falling = false;
+
+  kick(now: number, dx: number, dz: number, distance: number, high: boolean) {
+    // Слабое попадание не должно обрывать уже начавшееся падение.
+    if (this.falling || (!high && this.high && now - this.start < 440)) return;
+    const length = Math.hypot(dx, dz);
+    this.dx = length ? (dx * distance) / length : distance;
+    this.dz = length ? (dz * distance) / length : 0;
+    this.start = now;
+    this.high = high;
+    this.originX = this.x;
+    this.originZ = this.z;
+    this.originY = this.lift;
+  }
+
+  die(now: number, fallbackYaw: number, weight: number) {
+    if (now - this.start > 550) {
+      this.dx = -Math.sin(fallbackYaw) * 0.25 * weight;
+      this.dz = -Math.cos(fallbackYaw) * 0.25 * weight;
+      this.high = false;
+    } else if (!this.high) {
+      this.dx *= 2;
+      this.dz *= 2;
+    }
+    this.start = now;
+    this.falling = true;
+    // Начинаем с текущего положения, включая незавершённый отлёт.
+    this.originX = this.originZ = 0;
+    this.originY = this.lift;
+    this.x = this.z = this.tilt = 0;
+  }
+
+  update(now: number) {
+    const t = (now - this.start) / 1000;
+    if (!Number.isFinite(t)) return;
+    const slide = this.high || this.falling;
+    const flight = this.high ? 0.36 : 0.3;
+    const rise = this.falling ? 1 : 1 - smooth((t - 0.39) / 0.34);
+    const travel = slide ? (1 - (1 - Math.min(1, t / 0.48)) ** 2) * rise : knockback(t / 0.28);
+    const carry = 1 - smooth(t / 0.18);
+    this.x = this.originX * carry + this.dx * travel;
+    this.z = this.originZ * carry + this.dz * travel;
+    this.lift = this.originY * carry + (slide ? bounce(t, flight, this.high ? 0.72 : 0.34) : 0);
+    this.tilt = this.high && !this.falling ? 1.25 * smooth(t / flight) * rise : 0;
+  }
+}
+
+/** Бойцы уже расталкиваются в игре. Фильтруем мелкие боковые толчки отдельно от отдачи. */
+export class Glide {
+  x = 0;
+  z = 0;
+  bank = 0;
+  private initialized = false;
+
+  follow(x: number, z: number, air: boolean, dt: number) {
+    const blend = this.initialized ? 1 - Math.exp(-(air ? 9 : 24) * dt) : 1;
+    this.initialized = true;
+    this.x += (x - this.x) * blend;
+    this.z += (z - this.z) * blend;
+  }
+
+  roll(turnRate: number, dt: number) {
+    const target = Math.max(-0.52, Math.min(0.52, -turnRate * 0.1));
+    this.bank += (target - this.bank) * (1 - Math.exp(-8 * dt));
+    return this.bank;
+  }
+}
