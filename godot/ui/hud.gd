@@ -219,6 +219,8 @@ func _on_match_started() -> void:
 
 func _process(_delta: float) -> void:
 	var sim: Simulation = battle.sim
+	if _selected >= 0:
+		arena.placement.refresh_selection(sim.grid)
 	var me: PlayerCards = sim.players[battle.local]
 	for i in 4:
 		var card: Dictionary = me.hand[i]

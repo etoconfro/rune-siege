@@ -34,6 +34,15 @@ func _init() -> void:
 	for pose in ["idle", "walk", "attack"]:
 		shots.append(await _units(pose))
 	shots.append(await _towers())
+	var grid := BattleGrid.new()
+	_camera(Vector3(0, 0, 1.8), 11.0)
+	for id in ["rune-guard", "fire-rune", "rune-obelisk"]:
+		arena.placement.select(Cards.by_id(id), "player")
+		arena.placement.hover(grid, SimPos.new(-1.5, -3.5))
+		for frame in 4:
+			await process_frame
+		await _save("place-%s.png" % id)
+	arena.placement.select({}, "player")
 	await _fire()
 	arena.queue_free()
 	await process_frame

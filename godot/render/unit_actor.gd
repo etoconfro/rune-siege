@@ -35,7 +35,19 @@ var _last_hp := -1.0
 var _flash := 0.0
 
 
-func setup(u: Fighter) -> void:
+func preview(u: Fighter, offset: Vector3) -> void:
+	setup(u, true)
+	position = offset
+	_model.rotation.y = _heading
+	var ghost := ShaderMaterial.new()
+	ghost.shader = preload("res://render/ghost.gdshader")
+	ghost.render_priority = 3
+	for mesh in _model.find_children("*", "MeshInstance3D", true, false):
+		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mesh.material_override = ghost
+
+
+func setup(u: Fighter, preview_only := false) -> void:
 	id = u.id
 	card_id = u.card["id"]
 	side = u.side
@@ -62,6 +74,8 @@ func setup(u: Fighter) -> void:
 		_play(_spec["idle"])
 		_height = _spec["height"] * UNIT_SIZE
 		Toon.apply(_model)
+	if preview_only:
+		return
 	var ring_size: float = (_spec.get("ring", 0.78)) * UNIT_SIZE * 2.0
 	var ring := MeshInstance3D.new()
 	var q := QuadMesh.new()
