@@ -488,20 +488,10 @@ static func orb(color: Color, r: float) -> Node3D:
 
 
 ## Прицел руны: круг на земле и огненный шар, падающий за время задержки.
-static func rune_target(radius: float, _color: Color) -> Node3D:
+## Летящий огненный шар. Круга на земле нет: после броска радиус не показываем
+## ни своему, ни чужому заклинанию.
+static func rune_target(_radius: float, _color: Color) -> Node3D:
 	var n := Node3D.new()
-	var ring := MeshInstance3D.new()
-	var q := QuadMesh.new()
-	q.size = Vector2(radius * 2, radius * 2)
-	q.orientation = PlaneMesh.FACE_Y
-	ring.mesh = q
-	var rm := ShaderMaterial.new()
-	rm.shader = preload("res://render/target.gdshader")
-	ring.name = "Target"
-	ring.material_override = rm
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring.position.y = 0.08
-	n.add_child(ring)
 	var ball := MeshInstance3D.new()
 	var mesh := QuadMesh.new()
 	mesh.size = Vector2(5.5, 3)
@@ -527,4 +517,3 @@ static func update_rune(node: Node3D, t: float) -> void:
 	var v := view.inverse() * Vector3(5, 4 - 22*t, 1.2)
 	ball.global_basis = view * Basis(Vector3.BACK, atan2(v.y, v.x))
 	ball.set_instance_shader_parameter("progress", t)
-	node.get_node("Target").set_instance_shader_parameter("approach", t)

@@ -40,6 +40,8 @@ var _last_hp := -1.0
 var _flash := 0.0
 ## Белая подсветка «сюда попадёт заклинание» (задаёт battle_view, 0 — нет).
 var target_glow := 0.0
+## Отлёт от взрыва огненной руны (только картинка).
+var recoil := Recoil.new()
 var _glowing := false
 
 
@@ -64,6 +66,31 @@ func preview(u: Fighter, offset: Vector3) -> void:
 	for mesh in _model.find_children("*", "MeshInstance3D", true, false):
 		mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mesh.material_override = ghost
+
+
+## Взрыв рядом: dx, dz — от центра взрыва к бойцу.
+func blast(dx: float, dz: float) -> void:
+	if _griffin:
+		return
+	recoil.blast(Time.get_ticks_msec() / 1000.0, dx, dz, card_id)
+
+
+func _apply_recoil() -> void:
+	var landed := recoil.update(Time.get_ticks_msec() / 1000.0)
+	position += Vector3(recoil.x, 0, recoil.z)
+	if recoil.tilt == 0.0 and recoil.lift == 0.0:
+		_model.position = Vector3.ZERO
+		_model.basis = Basis(Vector3.UP, _heading)
+		return
+	# Кувырок вокруг оси поперёк полёта, с опорой у пояса (как tumble в браузере).
+	var angle := atan2(recoil.x, recoil.z)
+	var axis := Vector3(cos(angle), 0, -sin(angle))
+	var spin := Basis(axis, recoil.tilt)
+	_model.basis = spin * Basis(Vector3.UP, _heading)
+	var pivot := 0.4 if _rat else 0.95
+	_model.position = spin * Vector3(0, -pivot, 0) + Vector3(0, pivot * (1.0 - 0.55 * absf(sin(recoil.tilt))) + recoil.lift, 0)
+	if landed:
+		Fx.dust(get_parent(), position, 0.72 if _rat else 1.25)
 
 
 ## «Призрак» смотрит туда, куда боец пойдёт (dir — направление в мире).
@@ -125,7 +152,7 @@ func setup(u: Fighter, preview_only := false) -> void:
 	add_child(ring)
 	_bar = MeshInstance3D.new()
 	var bq := QuadMesh.new()
-	bq.size = Vector2(1.19, 0.198) if not _rat else Vector2(0.72, 0.16)
+	bq.size = Vector2(1.7, 0.36) if not _rat else Vector2(1.1, 0.3)
 	_bar.mesh = bq
 	var bm := ShaderMaterial.new()
 	bm.shader = _bar_shader
@@ -185,6 +212,8 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 		if absf(angle_difference(_heading, want)) < 0.012:
 			_heading = want
 	_model.rotation.y = _heading
+	if not _griffin and _landed:
+		_apply_recoil()
 	if _last_hp >= 0 and u.hp < _last_hp:
 		_flash = 1.0
 	_last_hp = u.hp

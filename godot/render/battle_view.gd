@@ -143,7 +143,11 @@ func _on_events(spells_before: Dictionary) -> void:
 				if shot["source"].kind != "tower":
 					sound.emit("impact")
 			"blast":
-				pass
+				var hit: UnitActor = _actors.get(e["target"].id)
+				if hit:
+					var from := ArenaGrid.sim_to_world(e["center"])
+					var at := ArenaGrid.sim_to_world(e["pos"])
+					hit.blast(at.x - from.x, at.z - from.z)
 	var still := {}
 	for s in sim.spells:
 		still[s["id"]] = true
