@@ -44,6 +44,8 @@ it("даёт обеим сторонам по мане каждые 56 тико�
 it("не списывает ману и не меняет руку при ошибке, проверяет остаток в том же тике", () => {
   const sim = withOriginalHand();
   const player = sim.players.player;
+  // Ровно на голема: после него свора в том же тике уже не по карману.
+  player.mana = 6;
   const command = play(sim, "stone-golem");
   const before = structuredClone(player);
   sim.tick([
@@ -108,6 +110,7 @@ it("призывает четыре крысы за две маны", () => {
 
 it("голем проходит мимо стража без ответного удара и атакует башню", () => {
   const sim = withOriginalHand();
+  sim.players.player.mana = 10;
   sim.tick([play(sim, "stone-golem"), play(sim, "rune-guard", "enemy")]);
   const [golem, guard] = sim.units;
   advance(sim, 100);
@@ -125,6 +128,7 @@ it.each(["player", "enemy"] as const)(
     const tower = sim.towers.find((t) => t.side !== side && t.slot.lane === "left")!;
     const row = side === "player" ? 17 : 14;
     const direction = side === "player" ? 1 : -1;
+    sim.players[side].mana = 10;
     sim.tick([play(sim, "stone-golem", side)]);
     expect(sim.units).toHaveLength(1);
     while (tower.hp > 0 && sim.units.length && !sim.match.result) {
