@@ -1,5 +1,5 @@
 import {
-  attack,
+  flightTicks,
   canHit,
   createTower,
   nearestEnemy,
@@ -27,7 +27,7 @@ import {
   type Side,
   type SimPos,
 } from "../shared/grid";
-import { construct, structureDistance, type Building, type Spell } from "./structures";
+import { construct, inRadius, structureDistance, type Building, type Spell } from "./structures";
 import { secondsToTicks, SeededRandom, TICK_RATE, type GameCommand } from "./core";
 
 export interface Unit extends Fighter {
@@ -163,7 +163,37 @@ function advance(unit: MovingUnit, grid?: BattleGrid): void {
   }
 }
 
+type Combatant = Unit | Tower | Building;
+
+export interface Projectile {
+  readonly id: number;
+  readonly source: Combatant;
+  readonly target: Combatant;
+  readonly from: SimPos;
+  readonly firedAt: number;
+  readonly impactAt: number;
+  readonly damage: number;
+}
+
+export type CombatEvent =
+  | { type: "blast"; target: Unit; center: SimPos; pos: SimPos }
+  | { type: "shot"; shot: Projectile }
+  | { type: "impact"; shot: Projectile; lethal: boolean }
+  | { type: "melee"; source: Unit; target: Combatant; lethal: boolean };
+
 export class Simulation {
+  // Отдельный счётчик не меняет ID бойцов и порядок их движения.
+  private nextShotId = 1;
+  private flights: Projectile[] = [];
+  private readonly events: CombatEvent[] = [];
+  get projectiles(): readonly Projectile[] {
+    return this.flights;
+  }
+  /** Только события последнего тика. */
+  get combatEvents(): readonly CombatEvent[] {
+    return this.events;
+  }
+
   private active: MovingUnit[] = [];
   /** Бойцы, которые уже появились: только их видят враги и башни. */
   private targets: MovingUnit[] = [];
@@ -235,6 +265,7 @@ export class Simulation {
   }
 
   tick(commands: readonly GameCommand[] = []): void {
+    this.events.length = 0;
     if (this.match.result) return;
     for (const command of commands) {
       const { tick, side, handIndex } = command;
@@ -397,14 +428,60 @@ export class Simulation {
     this.grid.setCrowd(cells);
   }
 
-  private shoot(source: Fighter) {
+  private shoot(source: Tower | Building) {
     if (source.hp <= 0 || source.readyAt > this.tickNumber) return;
     const enemy = nearestEnemy(source, this.targets, source.attackRadius);
-    if (enemy) attack(source, enemy, this.tickNumber);
+    if (enemy) this.attack(source, enemy);
+  }
+
+  private attack(source: Combatant, target: Combatant) {
+    if (source.readyAt > this.tickNumber) return;
+    source.readyAt = this.tickNumber + source.cooldownTicks;
+    if (source.projectileSpeed !== undefined) {
+      // Номера состояний после тика выстрела и после тика попадания.
+      const firedAt = this.tickNumber + 1;
+      const shot: Projectile = {
+        id: this.nextShotId++,
+        source,
+        target,
+        from: source.pos,
+        damage: source.damage,
+        firedAt,
+        impactAt: firedAt + flightTicks(source.pos, target.pos, source.projectileSpeed),
+      };
+      this.flights.push(shot);
+      this.events.push({ type: "shot", shot });
+    } else if ("movement" in source) {
+      this.damage(target, source.damage);
+      this.events.push({ type: "melee", source, target, lethal: !target.hp });
+    }
+  }
+
+  private damage(target: Combatant, amount: number) {
+    target.hp = Math.max(0, target.hp - amount);
+    if ("cells" in target) this.hitStructure(target);
+  }
+
+  private impacts(now: number) {
+    // Добавляем по возрастанию ID, при удалении сохраняем порядок.
+    let live = 0;
+    for (const shot of this.flights) {
+      if (!shot.target.hp) continue;
+      if (shot.impactAt > now) {
+        this.flights[live++] = shot;
+        continue;
+      }
+      this.damage(shot.target, shot.damage);
+      this.events.push({ type: "impact", shot, lethal: !shot.target.hp });
+      if (this.match.result) break;
+    }
+    this.flights.length = live;
   }
 
   private endOfTick() {
     const now = this.tickNumber + 1;
+    this.impacts(now);
+    if (this.match.result) return;
     for (const b of this.placed) {
       if (b.hp <= 0) continue;
       const age = now - b.born;
@@ -418,18 +495,20 @@ export class Simulation {
     for (const spell of due) {
       if (spell.detonateAt !== now) continue;
       const { effect, pos, side } = spell;
-      const radius = effect.radius ** 2;
+      const radius = effect.radius;
       for (const tower of this.defenses) {
-        if (tower.side === side || !tower.hp || structureDistance(pos, tower) > radius) continue;
+        if (tower.side === side || !tower.hp || !inRadius(pos, radius, tower)) continue;
         tower.hp = Math.max(0, tower.hp - Math.round(effect.damage * effect.towerMultiplier));
         this.hitStructure(tower);
         if (this.match.result) return;
       }
       for (const unit of this.active)
-        if (unit.side !== side && distanceSquared(pos, unit.pos) <= radius)
+        if (unit.hp && unit.side !== side && inRadius(pos, radius, unit)) {
           unit.hp = Math.max(0, unit.hp - effect.damage);
+          this.events.push({ type: "blast", target: unit, center: pos, pos: unit.pos });
+        }
       for (const b of this.placed)
-        if (b.side !== side && b.hp && structureDistance(pos, b) <= radius) {
+        if (b.side !== side && b.hp && inRadius(pos, radius, b)) {
           b.hp = Math.max(0, b.hp - effect.damage);
           this.hitStructure(b);
         }
@@ -465,7 +544,7 @@ export class Simulation {
     const range = reach(unit, STRUCTURE_EDGE) ** 2;
     if (enemy) {
       if (distanceSquared(unit.pos, enemy.pos) <= reach(unit, enemy.radius) ** 2)
-        attack(unit, enemy, this.tickNumber);
+        this.attack(unit, enemy);
       else chase(this.grid, unit, enemy);
 
       return;
@@ -511,8 +590,6 @@ export class Simulation {
       advance(unit, this.grid);
       return;
     }
-    if (unit.readyAt > this.tickNumber) return;
-    attack(unit, target, this.tickNumber);
-    this.hitStructure(target);
+    this.attack(unit, target);
   }
 }

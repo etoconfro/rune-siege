@@ -60,3 +60,14 @@ export function structureDistance(pos: SimPos, target: { cells: readonly SimPos[
   for (const cell of target.cells) best = Math.min(best, distanceSquared(pos, cell));
   return best;
 }
+
+/** Одна граница для подсветки и взрыва. У постройки достаточно одной клетки. */
+export function inRadius(
+  center: SimPos,
+  radius: number,
+  target: { pos: SimPos } | { cells: readonly SimPos[] },
+) {
+  const squared =
+    "cells" in target ? structureDistance(center, target) : distanceSquared(center, target.pos);
+  return squared <= radius * radius;
+}

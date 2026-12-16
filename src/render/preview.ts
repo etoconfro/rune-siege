@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { simToWorld } from "../shared/grid";
 import type { Effects } from "./effects";
 import type { Indicators } from "./indicators";
-import type { Models } from "./models";
+import { towerModel, type Models } from "./models";
 import { Recoil, deathScale, tumble } from "./motion";
 
 /** Только для pnpm dev. У показа свои модели, к состоянию матча доступа нет. */
@@ -18,7 +18,7 @@ export function installPreview(
   const top = center.clone().setY(crystalHeight);
   const stage = new THREE.Group();
   const golem = models.actor("stone-golem");
-  const tower = models.prop("enemyside", 2.7, 3.55);
+  const tower = towerModel("enemy", false);
   const rubble = models.prop("ruins", 2.94, 0.78);
   const crystal = new THREE.Mesh(
     new THREE.OctahedronGeometry(0.46),
@@ -87,7 +87,7 @@ export function installPreview(
       if (fire) {
         fx.explosion(center, 2.5, now);
         fx.scorch(center, 2.5, now);
-      } else if (key === "2") fx.slam(center, now);
+      } else if (key === "2") fx.slam(center.clone().setY(1.05));
       else if (key === "3") {
         if (tower) tower.visible = false;
         crystal.visible = false;
@@ -108,7 +108,7 @@ export function installPreview(
           r.kick(now, 1, -0.3, 0.3, false);
           r.die(now, 0, 1, fx.calm);
           actor?.die();
-        } else r.launch(now, dx, -0.4, fire ? 2.5 : 2.4, fire, !fx.calm);
+        } else if (fire) r.blast(now, dx, -0.4, "rune-guard", fx.calm);
       }
       if (death && struck) actor?.updateDeath(dt);
       else actor?.update(dt, false, 0);

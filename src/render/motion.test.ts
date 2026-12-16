@@ -88,13 +88,13 @@ describe("отдача и полёт", () => {
 
   it("смертельная волна сохраняет полёт, после падения тело остаётся на месте", () => {
     const r = new Recoil();
-    r.launch(0, 1, 0, 2, true, true);
+    r.blast(0, 1, 0, "rat-pack", false);
     r.die(0, 0, 1);
     r.update(350);
     expect(r.lift).toBeCloseTo(1.8);
     expect(r.update(790)).toBe(true);
     r.update(1100);
-    expect(r.x).toBeGreaterThan(1.5);
+    expect(r.x).toBeCloseTo(1.5);
     expect(r.tilt).toBe(0);
     expect(deathScale(2100)).toBe(1);
     expect(deathScale(2300)).toBe(0);
@@ -102,7 +102,7 @@ describe("отдача и полёт", () => {
 
   it("добивающий удар в полёте меняет направление без второго кувырка", () => {
     const r = new Recoil();
-    r.launch(0, 1, 0, 2, false, true);
+    r.blast(0, 1, 0, "rune-guard", false);
     r.update(350);
     r.kick(350, 0, 1, 0.2, false, true);
     r.die(350, 0, 1);
@@ -117,7 +117,7 @@ describe("отдача и полёт", () => {
 
   it("в спокойном режиме волна не подбрасывает и не крутит бойца", () => {
     const r = new Recoil();
-    r.launch(0, 1, 0, 2, true, false);
+    r.blast(0, 1, 0, "rune-guard", true);
     r.update(60);
     expect(r.x).toBeGreaterThan(0);
     expect(r.x).toBeLessThan(0.25);
@@ -138,4 +138,19 @@ describe("отдача и полёт", () => {
     expect(b.roll(-8, 0.1)).toBeGreaterThan(0);
     expect(a.roll(0, 1)).toBeCloseTo(0);
   });
+});
+
+it.each([
+  ["rat-pack", 1.5],
+  ["crossbowman", 1.4],
+  ["rune-guard", 1.1],
+] as const)("руна отбрасывает %s, затем боец встаёт", (id, distance) => {
+  const r = new Recoil();
+  r.blast(0, 0, -1, id, false);
+  r.update(350);
+  expect(r.lift).toBeGreaterThan(1);
+  expect(r.update(820)).toBe(true);
+  expect(r.z).toBeCloseTo(-distance);
+  r.update(1400);
+  expect([r.lift, r.z, r.tilt]).toEqual([0, 0, 0]);
 });

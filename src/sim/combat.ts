@@ -1,3 +1,4 @@
+import { TICK_RATE } from "./core";
 import { attacks, type Attacks, type Movement } from "./cards";
 import towerStats from "../data/towers.json";
 import {
@@ -16,6 +17,7 @@ export interface Fighter {
   readonly maxHp: number;
   readonly attacks: Attacks;
   readonly damage: number;
+  readonly projectileSpeed?: number;
   readonly attackRadius: number;
   readonly cooldownTicks: number;
   hp: number;
@@ -81,8 +83,7 @@ export function nearestEnemy<T extends Fighter & { movement: Movement }>(
   return best;
 }
 
-export function attack(attacker: Fighter, target: Fighter, tick: number): void {
-  if (tick < attacker.readyAt) return;
-  target.hp = Math.max(0, target.hp - attacker.damage);
-  attacker.readyAt = tick + attacker.cooldownTicks;
+/** Время полёта фиксируем при выстреле. Движение цели меняет только место встречи. */
+export function flightTicks(from: SimPos, to: SimPos, speed: number) {
+  return Math.max(1, Math.ceil((Math.sqrt(distanceSquared(from, to)) * TICK_RATE) / speed));
 }

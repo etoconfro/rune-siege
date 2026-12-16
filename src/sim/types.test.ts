@@ -1,8 +1,9 @@
+import { inRadius } from "./structures";
 import { expect, it } from "vitest";
 import { ArenaGrid, cellCenter, simToCell, type Side } from "../shared/grid";
 import { Simulation } from "./units";
 import { cards } from "./cards";
-import { secondsToTicks, type GameCommand } from "./core";
+import { TICK_RATE, secondsToTicks, type GameCommand } from "./core";
 
 const battle = () => new Simulation(new ArenaGrid(), undefined, { instantDeploy: true });
 function play(
@@ -122,6 +123,8 @@ it.each(["stone-golem", "rune-guard", "griffin"])(
     const b = sim.buildings[0]!;
     for (let i = 0; i < 100 && !unit.readyAt; i++) sim.tick();
     expect(unit.readyAt).toBeGreaterThan(0);
+    const shot = sim.projectiles.find((p) => p.source.id === unit.id);
+    if (shot) advance(sim, shot.impactAt - sim.tickNumber);
     expect(b.hp).toBeLessThanOrEqual(b.maxHp - unit.damage);
     expect(unit.hp).toBeLessThan(unit.maxHp);
     expect(sim.towers.every((t) => t.hp === t.maxHp)).toBe(true);
@@ -192,4 +195,91 @@ it.each(["griffin", "rune-obelisk"])("%s защищает боковую баш�
   expect(sim.units.some((u) => u.card.id === "stone-golem")).toBe(false);
   const tower = sim.towers.find((t) => t.side === "enemy" && t.slot.lane === "left")!;
   expect(tower.hp).toBeGreaterThan(0);
+});
+
+it("болт догоняет движущуюся цель и отнимает здоровье только в тик прилёта", () => {
+  const sim = battle();
+  sim.tick([play(sim, "crossbowman", 3, 14), play(sim, "rune-guard", 3, 17, "enemy")]);
+  const shot = sim.projectiles[0]!;
+  const victim = sim.units[1]!;
+  expect(shot.firedAt).toBe(sim.tickNumber);
+  expect(shot.impactAt - shot.firedAt).toBe(
+    Math.ceil((3 * TICK_RATE) / shot.source.projectileSpeed!),
+  );
+  expect(victim.hp).toBe(victim.maxHp);
+  const start = victim.pos;
+  advance(sim, shot.impactAt - sim.tickNumber - 1);
+  expect(victim.hp).toBe(victim.maxHp);
+  sim.tick();
+  expect(victim.pos).not.toEqual(start);
+  expect(victim.hp).toBe(victim.maxHp - shot.damage);
+  expect(sim.combatEvents).toEqual([{ type: "impact", shot, lethal: false }]);
+  expect(sim.projectiles).toHaveLength(0);
+});
+
+it.each([1, 650])("одновременные попадания идут по ID, лишний болт пропадает (HP %i)", (hp) => {
+  const sim = battle();
+  sim.players.player.mana = 10;
+  sim.players.enemy.mana = 10;
+  const enemy = play(sim, "rune-guard", 3, 17, "enemy");
+  const card = sim.players.enemy.hand[0]!;
+  if (card.type !== "unit") throw Error("Нет стража");
+  sim.players.enemy.hand[0] = { ...card, unit: { ...card.unit, hp } };
+  sim.tick([
+    play(sim, "crossbowman", 2, 14),
+    play(sim, "crossbowman", 4, 14, "player", 1),
+    enemy,
+    play(sim, "rune-guard", 8, 17, "enemy", 1),
+  ]);
+  const [a, b] = sim.projectiles;
+  expect(a!.target).toBe(b!.target);
+  expect(a!.id).toBeLessThan(b!.id);
+  expect(a!.impactAt).toBe(b!.impactAt);
+  advance(sim, a!.impactAt - sim.tickNumber);
+  const ids = sim.combatEvents.filter((e) => e.type === "impact").map((e) => e.shot.id);
+  expect(ids).toEqual(hp === 1 ? [a!.id] : [a!.id, b!.id]);
+  expect(a!.target.hp).toBe(Math.max(0, hp - a!.damage - b!.damage));
+  const other = sim.units.at(-1)!;
+  expect(other.hp).toBe(other.maxHp);
+});
+
+it("смерть цели до прилёта отменяет попадание без переноса на следующего врага", () => {
+  const sim = battle();
+  sim.players.player.mana = 10;
+  sim.players.enemy.mana = 10;
+  const enemy = play(sim, "rune-guard", 3, 17, "enemy");
+  const card = sim.players.enemy.hand[0]!;
+  if (card.type !== "unit") throw Error("Нет стража");
+  sim.players.enemy.hand[0] = { ...card, unit: { ...card.unit, hp: 1 } };
+  sim.tick([
+    play(sim, "crossbowman", 3, 14),
+    play(sim, "crossbowman", 7, 14, "player", 1),
+    enemy,
+    play(sim, "rune-guard", 13, 17, "enemy", 1),
+  ]);
+  const [first, late] = sim.projectiles;
+  expect(first!.impactAt).toBeLessThan(late!.impactAt);
+  advance(sim, first!.impactAt - sim.tickNumber);
+  expect(late!.target.hp).toBe(0);
+  advance(sim, late!.impactAt - sim.tickNumber);
+  expect(sim.combatEvents.some((e) => e.type === "impact")).toBe(false);
+  expect(sim.projectiles).toHaveLength(0);
+  expect(sim.units.at(-1)!.hp).toBe(sim.units.at(-1)!.maxHp);
+});
+
+it("граница прицела включена в зону огненной руны", () => {
+  const sim = battle();
+  const cast = play(sim, "fire-rune", 8, 16);
+  const enemy = play(sim, "rune-guard", 8, 19, "enemy");
+  const card = sim.players.enemy.hand[0]!;
+  if (card.type === "unit")
+    sim.players.enemy.hand[0] = { ...card, unit: { ...card.unit, speed: 0 } };
+  sim.tick([cast, enemy]);
+  const { pos, effect } = sim.spells[0]!;
+  const unit = sim.units[0]!;
+  Object.assign(unit, { pos: { x: pos.x, y: pos.y + effect.radius } });
+  expect(inRadius(pos, effect.radius, unit)).toBe(true);
+  expect(inRadius(pos, effect.radius, { pos: { x: pos.x, y: unit.pos.y + 0.001 } })).toBe(false);
+  advance(sim, secondsToTicks(effect.delaySeconds) - 1);
+  expect(unit.hp).toBe(unit.maxHp - effect.damage);
 });

@@ -112,6 +112,9 @@ it("башня стреляет только в пределах радиуса 
     (a, b) => distanceSquared(a.pos, tower.pos) - distanceSquared(b.pos, tower.pos),
   );
   sim.tick();
+  expect(near!.hp).toBe(stats.hp);
+  expect(sim.projectiles[0]!.target.id).toBe(near!.id);
+  until(sim, () => near!.hp < stats.hp);
   expect(near!.hp).toBe(stats.hp - tower.damage);
   expect(far!.hp).toBe(stats.hp);
 });
@@ -130,6 +133,9 @@ it("главная башня молчит до первого полученн�
   expect(unit.hp).toBe(unit.maxHp);
   expect(king.enabled).toBe(true);
   sim.tick();
+  expect(sim.projectiles[0]!.source.id).toBe(king.id);
+  expect(unit.hp).toBe(unit.maxHp);
+  until(sim, () => unit.hp < unit.maxHp);
   expect(unit.hp).toBe(unit.maxHp - king.damage);
 });
 

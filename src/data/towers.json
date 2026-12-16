@@ -3,6 +3,7 @@
     "hp": 1200,
     "damage": 32,
     "attackRadius": 7,
+    "projectileSpeed": 21,
     "cooldownTicks": 16,
     "attacks": "both"
   },
@@ -10,6 +11,7 @@
     "hp": 2200,
     "damage": 40,
     "attackRadius": 7,
+    "projectileSpeed": 21,
     "cooldownTicks": 20,
     "attacks": "both"
   }

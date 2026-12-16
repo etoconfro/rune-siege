@@ -262,42 +262,26 @@ function paintArena(cfg: ArenaConfig, river: RiverShape, towers: readonly TowerS
     g.fill();
   }
 
-  // Мощёные площадки под башнями.
+  // Четыре широкие плиты с едва заметным швом.
   for (const tower of towers) {
-    const pad = 0.3;
-    const x0 = X(-hw + tower.area.col * cfg.cellSize - pad),
-      x1 = X(-hw + (tower.area.col + tower.area.width) * cfg.cellSize + pad);
-    const zA = cellToWorld({ col: 0, row: tower.area.row }, cfg).z + cfg.cellSize / 2;
-    const zB =
-      cellToWorld({ col: 0, row: tower.area.row + tower.area.height - 1 }, cfg).z -
-      cfg.cellSize / 2;
-    const y0 = Y(Math.min(zA, zB) - pad),
-      y1 = Y(Math.max(zA, zB) + pad);
-    g.fillStyle = "rgba(40,50,30,0.35)";
-    g.beginPath();
-    g.roundRect(x0 - 6, y0 - 4, x1 - x0 + 12, y1 - y0 + 14, 18);
-    g.fill();
-    g.fillStyle = "#7d776c";
-    g.beginPath();
-    g.roundRect(x0, y0, x1 - x0, y1 - y0, 14);
-    g.fill();
+    const [x, z] = center(tower);
+    const size = tower.area.width * PX * 0.96;
+    const half = size / 2;
     g.save();
+    g.translate(X(x), Y(z));
+    g.fillStyle = "#afa690";
+    g.beginPath();
+    g.roundRect(-half, -half, size, size, PX * 0.48);
+    g.fill();
     g.clip();
-    const stone = PX * 0.5;
-    for (let y = y0, r = 0; y < y1; y += stone, r++)
-      for (let x = x0 - (r % 2) * stone * 0.5; x < x1; x += stone) {
-        const shade = 150 + Math.floor(rand() * 40);
-        g.fillStyle = `rgb(${shade},${shade - 6},${shade - 18})`;
+    g.fillStyle = "#c1b79f";
+    for (const dx of [-half, 0])
+      for (const dy of [-half, 0]) {
         g.beginPath();
-        g.roundRect(x + 2, y + 2, stone - 4, stone - 4, 5);
+        g.roundRect(dx + 1, dy + 1, half - 2, half - 2, PX * 0.12);
         g.fill();
       }
     g.restore();
-    g.strokeStyle = "#5c574e";
-    g.lineWidth = 4;
-    g.beginPath();
-    g.roundRect(x0, y0, x1 - x0, y1 - y0, 14);
-    g.stroke();
   }
 
   // Тень у бортика по краям поля.
