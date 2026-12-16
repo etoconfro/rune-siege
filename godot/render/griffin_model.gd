@@ -23,7 +23,7 @@ func setup(side: String) -> void:
 		var mat: Material = m.get_active_material(0).duplicate()
 		if mat is BaseMaterial3D:
 			mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-		parts[name] = [m.mesh, mat]
+		parts[name] = [m.mesh, Toon.material_for(mat)]
 	root.free()
 	_phase = randf() * TAU
 	_pose.scale = Vector3.ONE * 1.05
@@ -47,9 +47,7 @@ func setup(side: String) -> void:
 	s.bottom_radius = 0.24
 	s.height = 0.07
 	saddle.mesh = s
-	var sm := StandardMaterial3D.new()
-	sm.albedo_color = TEAM[side]
-	saddle.material_override = sm
+	saddle.material_override = Toon.color(TEAM[side])
 	saddle.position = Vector3(0, 0.5, 0.05)
 	_pose.add_child(saddle)
 	position.y = ALTITUDE

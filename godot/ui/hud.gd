@@ -62,9 +62,6 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_layout)
 	_layout()
 	_on_match_started()
-	if battle.watch:
-		_bottom.visible = false
-		arena.set_insets(TOP_H, 0)
 
 
 func _label(text: String, size: int, color := Color.WHITE, outline := Color(0, 0, 0, 0.6)) -> Label:
@@ -207,7 +204,7 @@ func _layout() -> void:
 	_hint.size = Vector2(vs.x, 24)
 	_result.size = vs
 	(_result.get_node("Dim") as ColorRect).size = vs
-	arena.set_insets(TOP_H, 0 if battle.watch else BOTTOM_H)
+	arena.set_insets(TOP_H, BOTTOM_H)
 
 
 func _on_match_started() -> void:

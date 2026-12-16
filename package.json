@@ -20,7 +20,9 @@
     "godot:test": "sh tools/godot-test.sh",
     "godot:mac": "pnpm godot:sync && mkdir -p godot/build/mac && /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --export-release macOS \"build/mac/RUNE SIEGE.zip\"",
     "godot:ios": "pnpm godot:sync && mkdir -p godot/build/ios && /Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --export-debug iOS build/ios/RuneSiege.ipa",
-    "godot:replays": "node tools/export-replays.mjs"
+    "godot:replays": "node tools/export-replays.mjs",
+    "godot:art": "sh tools/godot-art/run.sh",
+    "godot:showcase": "sh tools/sync-godot-data.sh && /Applications/Godot.app/Contents/MacOS/Godot --path godot -s tests/showcase.gd"
   },
   "dependencies": {
     "three": "^0.187.0"

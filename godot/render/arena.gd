@@ -4,7 +4,15 @@ extends Node3D
 
 const TILT_DEG := 60.0
 const MODELS := "res://assets/models/"
+const ART := "res://art/"
 const SIDE_COLOR := {"player": Color("#3f7dff"), "enemy": Color("#ff4b3a")}
+## Свечение кристаллов башен, как SIDE_GLOW в браузере.
+const SIDE_GLOW := {"player": Color("#6fd2ff"), "enemy": Color("#ff6a5a")}
+## Река по рядам 15–16 и мосты по столбцам 3–4 и 13–14 (как riverShape в terrain.ts).
+const RIVER_CENTER := 0.0
+const RIVER_HALF := 1.0
+const WATER_LEVEL := -0.2
+const BRIDGES := [Vector2(-6, -4), Vector2(4, 6)]
 
 var _camera: Camera3D
 ## Сколько пикселей экрана сверху и снизу занимает интерфейс: поле вписываем между ними.
@@ -13,17 +21,15 @@ var inset_bottom := 0.0
 var placement := PlacementView.new()
 var _towers: Array = []
 var _bar_shader: Shader = preload("res://render/bar.gdshader")
-var _ruins_scene: PackedScene
-var _obelisk_scene: PackedScene
+var _props: Node3D
+var _glow_texture: Texture2D = preload("res://art/fx-glow.png")
 
 
 func _ready() -> void:
-	_ruins_scene = load(MODELS + "buildings/neutral/building_destroyed.gltf")
-	_obelisk_scene = load(MODELS + "buildings/neutral/statue_obelisk.glb")
 	_build_light()
-	_build_ground()
-	_build_bridges()
+	_build_field()
 	_build_decor()
+	add_child(Butterflies.new())
 	_build_towers()
 	add_child(placement)
 	_camera = Camera3D.new()
@@ -32,6 +38,16 @@ func _ready() -> void:
 	_camera.position = Vector3(0, 40 * sin(deg_to_rad(TILT_DEG)), 40 * cos(deg_to_rad(TILT_DEG)) - 0.4)
 	_camera.far = 200
 	add_child(_camera)
+	var outline := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2, 2)
+	outline.mesh = quad
+	var om := ShaderMaterial.new()
+	om.shader = preload("res://render/outline.gdshader")
+	outline.material_override = om
+	outline.extra_cull_margin = 16384
+	outline.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_camera.add_child(outline)
 	get_viewport().size_changed.connect(_fit_camera)
 	_fit_camera()
 
@@ -83,116 +99,230 @@ func world_to_screen(world: Vector3) -> Vector2:
 
 
 func _build_light() -> void:
+	# Как в браузере: свет неба и земли считает toon.gdshader, солнце — здесь.
 	var env := WorldEnvironment.new()
 	env.environment = Environment.new()
 	env.environment.background_mode = Environment.BG_COLOR
-	env.environment.background_color = Color("#3c6e33")
+	env.environment.background_color = Color("#2f5a2c")
 	env.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.environment.ambient_light_color = Color("#d6e6ff")
-	env.environment.ambient_light_energy = 0.65
-	env.environment.tonemap_mode = Environment.TONE_MAPPER_AGX
-	env.environment.tonemap_exposure = 1.1
+	env.environment.ambient_light_color = Color.BLACK
+	env.environment.ambient_light_energy = 0.0
+	env.environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	env.environment.tonemap_exposure = 1.05
+	# Свечение кристаллов, рун и вспышек — ореолы-картинки (fx-glow.png). Размытое
+	# свечение движка (glow) выключено: с дымом оно даёт тёмные пятна и дорого на телефоне.
 	add_child(env)
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-58, -30, 0)
-	sun.light_energy = 1.35
-	sun.light_color = Color("#fff1d6")
-	sun.shadow_enabled = true
-	sun.shadow_blur = 1.5
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun.directional_shadow_max_distance = 70
 	add_child(sun)
+	sun.look_at_from_position(Vector3(-13, 24, 9), Vector3.ZERO)
+	sun.light_energy = 2.85 / PI
+	sun.light_color = Color("#ffe5bd")
+	sun.shadow_enabled = true
+	sun.shadow_blur = 1.2
+	sun.shadow_normal_bias = 1.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 60
 
 
-func _build_ground() -> void:
-	var plane := MeshInstance3D.new()
-	var mesh := PlaneMesh.new()
-	mesh.size = Vector2(60, 70)
-	plane.mesh = mesh
+## Поле, луга, мосты и бортик — рисунок браузерной версии (godot/art/field.glb,
+## выгружен tools/godot-art). Вода, трава и тени облаков — шейдеры.
+func _build_field() -> void:
+	var field: Node3D = load(ART + "field.glb").instantiate()
+	Toon.apply(field, false)
+	for mi in field.find_children("*", "MeshInstance3D", true, false):
+		# Земля плоская: тени принимает, сама не отбрасывает. Мосты и бортик — отбрасывают.
+		var part := int(String(mi.name).trim_prefix("part"))
+		if String(mi.name).begins_with("part") and part <= 4:
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(field)
+	_build_water()
+	_build_grass()
+	var clouds_scene: Node3D = load(ART + "clouds.glb").instantiate()
+	var src: MeshInstance3D = clouds_scene.find_children("*", "MeshInstance3D", true, false)[0]
+	var clouds := MeshInstance3D.new()
+	clouds.mesh = src.mesh
+	clouds.transform = src.global_transform if src.is_inside_tree() else src.transform
+	clouds.position.y = 0.05
+	var cm := ShaderMaterial.new()
+	cm.shader = preload("res://render/clouds.gdshader")
+	var base: BaseMaterial3D = src.get_active_material(0)
+	cm.set_shader_parameter("spots", base.albedo_texture)
+	cm.render_priority = -1
+	clouds.material_override = cm
+	clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(clouds)
+	clouds_scene.free()
+
+
+## Высота русла, как groundHeight в src/render/terrain.ts.
+static func _ground_height(z: float) -> float:
+	var d := absf(z - RIVER_CENTER)
+	return -0.5 * (1.0 - smoothstep(RIVER_HALF - 0.3, RIVER_HALF + 0.12, d))
+
+
+func _build_water() -> void:
+	var waterline := RIVER_HALF
+	while waterline > 0 and _ground_height(RIVER_CENTER + waterline) > WATER_LEVEL:
+		waterline -= 0.01
+	var water := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(140, 2 * (waterline + 0.15))
+	water.mesh = plane
+	water.position = Vector3(0, WATER_LEVEL, RIVER_CENTER)
 	var m := ShaderMaterial.new()
-	m.shader = preload("res://render/ground.gdshader")
-	plane.material_override = m
-	add_child(plane)
+	m.shader = preload("res://render/water.gdshader")
+	m.set_shader_parameter("center", RIVER_CENTER)
+	m.set_shader_parameter("half_width", waterline)
+	m.set_shader_parameter("deep", _vec(Color("#1d6f9a").srgb_to_linear()))
+	m.set_shader_parameter("shallow", _vec(Color("#3fb4d2").srgb_to_linear()))
+	m.set_shader_parameter("foam", _vec(Color("#e9fbff").srgb_to_linear()))
+	water.material_override = m
+	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(water)
 
 
-func _build_bridges() -> void:
-	var wood := _mat(Color("#b9874f"))
-	var dark := _mat(Color("#7a5532"))
-	for lane_x in [-5.0, 5.0]:
-		var deck := MeshInstance3D.new()
-		var b := BoxMesh.new()
-		b.size = Vector3(2.0, 0.16, 2.9)
-		deck.mesh = b
-		deck.material_override = wood
-		deck.position = Vector3(lane_x, 0.08, 0)
-		add_child(deck)
-		for i in 7:
-			var plank := MeshInstance3D.new()
-			var pb := BoxMesh.new()
-			pb.size = Vector3(2.02, 0.03, 0.06)
-			plank.mesh = pb
-			plank.material_override = dark
-			plank.position = Vector3(lane_x, 0.17, -1.35 + i * 0.45)
-			add_child(plank)
-		for side_x in [-1.0, 1.0]:
-			var rail := MeshInstance3D.new()
-			var rb := BoxMesh.new()
-			rb.size = Vector3(0.12, 0.3, 2.9)
-			rail.mesh = rb
-			rail.material_override = dark
-			rail.position = Vector3(lane_x + side_x * 0.98, 0.3, 0)
-			add_child(rail)
+## Небольшие пучки травы по полю, те же места, что в браузере (SeededRandom 476).
+func _build_grass() -> void:
+	var random := SeededRandom.new(476)
+	var hw := ArenaGrid.WIDTH / 2.0
+	var hh := ArenaGrid.HEIGHT / 2.0
+	var verts := PackedVector3Array()
+	for i in 380:
+		var x := (random.next() * 2 - 1) * (hw - 0.2)
+		var z := (random.next() * 2 - 1) * (hh - 0.2)
+		if absf(z - RIVER_CENTER) < RIVER_HALF + 0.8 or absf(z) > hh * 0.55:
+			continue
+		var near_bridge := false
+		for b in BRIDGES:
+			if x > b.x - 0.32 and x < b.y + 0.32:
+				near_bridge = true
+		if near_bridge:
+			continue
+		for j in [-1, 0, 1]:
+			var base: float = x + j * 0.055
+			verts.append(Vector3(base - 0.05, 0, z))
+			verts.append(Vector3(base + 0.05, 0, z))
+			verts.append(Vector3(base + j * 0.09, 0.14 + random.next() * 0.17, z - 0.08))
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var grass := MeshInstance3D.new()
+	grass.mesh = mesh
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://render/grass.gdshader")
+	grass.material_override = m
+	grass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(grass)
 
 
-## Деревья и холмы за краем поля, чтобы края кадра не были пустыми.
+## Лес, камни и кувшинки вокруг поля: каждая деталь — MultiMesh с местами из браузера.
 func _build_decor() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 7
-	var tree_a: PackedScene = load(MODELS + "decor/nature/tree_single_A.gltf")
-	var tree_b: PackedScene = load(MODELS + "decor/nature/tree_single_B.gltf")
-	for i in 70:
-		var left := i % 2 == 0
-		var x := (-10.0 - rng.randf() * 4.0) if left else (10.0 + rng.randf() * 4.0)
-		var z := rng.randf_range(-19.0, 19.0)
-		var t: Node3D = (tree_a if rng.randf() < 0.6 else tree_b).instantiate()
-		t.scale = Vector3.ONE * rng.randf_range(1.6, 2.4)
-		t.rotation.y = rng.randf() * TAU
-		t.position = Vector3(x, 0, z)
-		add_child(t)
-	for z in [-18.5, 18.5]:
-		for i in 12:
-			var t: Node3D = tree_a.instantiate()
-			t.scale = Vector3.ONE * rng.randf_range(1.6, 2.2)
-			t.position = Vector3(-10.5 + i * 1.9 + rng.randf(), 0, z + rng.randf_range(-0.8, 0.8))
-			add_child(t)
+	var scene: Node3D = load(ART + "landscape.glb").instantiate()
+	var places: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ART + "landscape.json"))
+	for name in places:
+		var found := scene.find_children(name, "MeshInstance3D", true, false)
+		if found.is_empty():
+			push_warning("Нет детали пейзажа " + name)
+			continue
+		var src: MeshInstance3D = found[0]
+		var mesh: ArrayMesh = src.mesh.duplicate()
+		for i in mesh.get_surface_count():
+			mesh.surface_set_material(i, Toon.material_for(src.get_active_material(i), Toon._has_colors(mesh, i)))
+		var list: Array = places[name]["matrices"]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = list.size() / 16
+		for k in mm.instance_count:
+			var e := list.slice(k * 16, k * 16 + 16)
+			var basis := Basis(Vector3(e[0], e[1], e[2]), Vector3(e[4], e[5], e[6]), Vector3(e[8], e[9], e[10]))
+			mm.set_instance_transform(k, Transform3D(basis, Vector3(e[12], e[13], e[14])))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		if not places[name]["shadow"]:
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mmi)
+	scene.free()
+
+
+## Кристалл цвета стороны над крышей: из него башня стреляет. Как в ArenaView.addTowers.
+func _make_crystal(side: String, king: bool) -> Node3D:
+	var crystal := Node3D.new()
+	var glow: Color = SIDE_GLOW[side]
+	var gem := MeshInstance3D.new()
+	gem.mesh = _octahedron(0.42 if king else 0.34)
+	gem.scale = Vector3(1, 1.7, 1)
+	var gm := StandardMaterial3D.new()
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.albedo_color = glow.lerp(Color.WHITE, 0.15)
+	gem.material_override = gm
+	crystal.add_child(gem)
+	var halo := Sprite3D.new()
+	halo.texture = _glow_texture
+	halo.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	halo.pixel_size = (2.2 if king else 1.8) / float(_glow_texture.get_width())
+	halo.modulate = glow
+	halo.shaded = false
+	halo.alpha_cut = SpriteBase3D.ALPHA_CUT_DISABLED
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var hm := StandardMaterial3D.new()
+	hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	hm.albedo_texture = _glow_texture
+	hm.albedo_color = glow
+	hm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	hm.no_depth_test = false
+	hm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	halo.material_override = hm
+	crystal.add_child(halo)
+	crystal.position.y = _crystal_y(king)
+	return crystal
+
+
+static func _vec(c: Color) -> Vector3:
+	return Vector3(c.r, c.g, c.b)
+
+
+static func _crystal_y(king: bool) -> float:
+	return 4.9 if king else 4.15
+
+
+static func _octahedron(r: float) -> ArrayMesh:
+	var p := [Vector3(r, 0, 0), Vector3(-r, 0, 0), Vector3(0, r, 0), Vector3(0, -r, 0), Vector3(0, 0, r), Vector3(0, 0, -r)]
+	var faces := [[2, 4, 0], [2, 0, 5], [2, 5, 1], [2, 1, 4], [3, 0, 4], [3, 5, 0], [3, 1, 5], [3, 4, 1]]
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for f in faces:
+		for i in [0, 2, 1]:
+			st.add_vertex(p[f[i]])
+	st.generate_normals()
+	return st.commit()
 
 
 func _build_towers() -> void:
+	var towers: Node3D = load(ART + "towers.glb").instantiate()
+	_props = load(ART + "props.glb").instantiate()
 	for slot in ArenaGrid.all_towers():
-		var color := "blue" if slot["side"] == "player" else "red"
 		var area: Rect2i = slot["area"]
 		var king: bool = slot["kind"] == "king"
+		var side: String = slot["side"]
 		var root := Node3D.new()
 		root.position = ArenaGrid.sim_to_world(ArenaGrid.rect_center(area))
 		add_child(root)
-		var plate := MeshInstance3D.new()
-		var pm := BoxMesh.new()
-		pm.size = Vector3(area.size.x - 0.05, 0.14, area.size.y - 0.05)
-		plate.mesh = pm
-		plate.material_override = _mat(Color("#bdb5a2"))
-		plate.position.y = 0.05
-		root.add_child(plate)
-		var file := "building_castle_%s.gltf" if king else "building_tower_A_%s.gltf"
-		var model: Node3D = load(MODELS + "buildings/" + color + "/" + file % color).instantiate()
-		var s := area.size.x * (0.52 if king else 0.62)
-		model.scale = Vector3.ONE * s
-		model.position.y = 0.12
-		if slot["side"] == "enemy":
-			model.rotation_degrees.y = 180
-		root.add_child(model)
-		var ruins: Node3D = _ruins_scene.instantiate()
-		ruins.scale = Vector3.ONE * area.size.x * 0.5
-		ruins.position.y = 0.12
+		var body := Node3D.new()
+		root.add_child(body)
+		var model: Node3D = towers.find_child("tower_%s_%s" % [side, "king" if king else "side"], true, false).duplicate()
+		model.transform = Transform3D.IDENTITY
+		Toon.apply(model)
+		body.add_child(model)
+		var crystal := _make_crystal(side, king)
+		body.add_child(crystal)
+		var ruins: Node3D = _props.find_child("ruins_%d" % area.size.x, true, false).duplicate()
+		ruins.transform = Transform3D.IDENTITY
+		Toon.apply(ruins)
 		ruins.visible = false
 		root.add_child(ruins)
 		var label := Label3D.new()
@@ -202,15 +332,57 @@ func _build_towers() -> void:
 		label.pixel_size = 0.011
 		label.outline_size = 14
 		label.modulate = Color.WHITE
-		label.outline_modulate = SIDE_COLOR[slot["side"]].darkened(0.45)
+		label.outline_modulate = SIDE_COLOR[side].darkened(0.45)
 		label.position.y = 6.62 if king else 5.67
 		label.render_priority = 11
 		label.outline_render_priority = 10
 		root.add_child(label)
-		var bar := _make_bar(2.0 if king else 1.6, 0.22, SIDE_COLOR[slot["side"]])
+		var bar := _make_bar(2.0 if king else 1.6, 0.22, SIDE_COLOR[side])
 		bar.position.y = label.position.y - 0.62
 		root.add_child(bar)
-		_towers.append({"root": root, "model": model, "ruins": ruins, "label": label, "bar": bar, "fallen": false})
+		_towers.append({
+			"root": root, "body": body, "model": model, "crystal": crystal, "king": king,
+			"ruins": ruins, "label": label, "bar": bar, "fallen": false, "hit_at": -10.0, "shot_at": -10.0,
+			"smolder": {}, "ratio": 1.0, "side": side, "width": area.size.x,
+		})
+	towers.free()
+
+
+## Выстрел башни: кристалл вспыхивает, башня коротко «приседает».
+func tower_shot(index: int) -> void:
+	if index >= 0 and index < _towers.size():
+		_towers[index]["shot_at"] = _now()
+
+
+## Попадание по башне: лёгкая дрожь и белая вспышка.
+func tower_hit(index: int) -> void:
+	if index >= 0 and index < _towers.size():
+		_towers[index]["hit_at"] = _now()
+
+
+static func _now() -> float:
+	return Time.get_ticks_msec() / 1000.0
+
+
+func _process(delta: float) -> void:
+	var now := _now()
+	for t in _towers:
+		if t["fallen"]:
+			continue
+		var body: Node3D = t["body"]
+		var root: Node3D = t["root"]
+		var top: Vector3 = root.position + Vector3(0, _crystal_y(t["king"]), 0)
+		Fx.smolder(self, top, t["width"] * 0.5, t["ratio"], minf(delta, 0.1), t["smolder"])
+		var shake := maxf(0.0, 1.0 - (now - t["hit_at"]) / 0.14)
+		var phase: float = (now - t["hit_at"]) * 90.0
+		body.position = Vector3(sin(phase) * 0.06 * shake, 0, sin(phase * 1.3) * 0.05 * shake)
+		var kick := maxf(0.0, 1.0 - (now - t["shot_at"]) / 0.18)
+		body.scale = Vector3(1 + 0.025 * kick, 1 - 0.04 * kick, 1 + 0.025 * kick)
+		Toon.flash(t["model"], shake * 0.16)
+		var crystal: Node3D = t["crystal"]
+		crystal.rotation.y = now / 0.7
+		crystal.position.y = _crystal_y(t["king"]) + sin(now / 0.52 + root.position.x) * 0.09
+		crystal.scale = Vector3.ONE * (1 + 0.35 * kick)
 
 
 func _make_bar(w: float, h: float, tint: Color) -> MeshInstance3D:
@@ -229,7 +401,7 @@ func _make_bar(w: float, h: float, tint: Color) -> MeshInstance3D:
 
 func reset_towers() -> void:
 	for t in _towers:
-		t["model"].visible = true
+		t["body"].visible = true
 		t["ruins"].visible = false
 		t["label"].visible = true
 		t["bar"].visible = true
@@ -245,51 +417,49 @@ func sync_towers(sim: Simulation) -> void:
 		if not up and not view["fallen"]:
 			view["fallen"] = true
 			var battle := get_parent().get_node("Battle")
-			Fx.dust(battle, view["root"].position, 2.0)
+			var crystal: Node3D = view["crystal"]
+			Fx.collapse(battle, view["root"].position, crystal.global_position, SIDE_GLOW[view["side"]], view["king"], view["width"])
 			battle.sound.emit("tower")
 			battle.tower_fallen.emit(tower.side, view["root"].position)
-		view["model"].visible = up
+		view["body"].visible = up
 		view["ruins"].visible = not up
 		view["label"].visible = up
 		view["bar"].visible = up
 		view["label"].text = str(int(tower.hp))
 		view["bar"].set_instance_shader_parameter("fill", tower.hp / tower.max_hp)
+		view["ratio"] = tower.hp / tower.max_hp if up else 0.0
 
 
-## Обелиск: модель на площадке 2×2 и полоска здоровья (тает со временем жизни).
+## Обелиск цвета стороны с золотой руной (как ArenaView.obelisk) и полоска здоровья
+## (тает со временем жизни).
 func make_obelisk(b: Fighter) -> Node3D:
 	var root := Node3D.new()
 	root.position = ArenaGrid.sim_to_world(b.pos)
-	var plate := MeshInstance3D.new()
-	var pm := BoxMesh.new()
-	pm.size = Vector3(b.area.size.x - 0.1, 0.12, b.area.size.y - 0.1)
-	plate.mesh = pm
-	plate.material_override = _mat(Color("#a9a08c"))
-	plate.position.y = 0.05
-	root.add_child(plate)
-	var model: Node3D = _obelisk_scene.instantiate()
-	model.scale = Vector3(4.2, 3.2, 4.2)
-	model.position.y = 0.1
+	var model: Node3D = _props.find_child("obelisk_" + b.side, true, false).duplicate()
+	model.transform = Transform3D.IDENTITY
+	Toon.apply(model)
 	root.add_child(model)
-	var glow := OmniLight3D.new()
-	glow.light_color = Color("#ffd36a")
-	glow.light_energy = 0.8
-	glow.omni_range = 2.5
-	glow.position.y = 2.2
-	root.add_child(glow)
+	var halo := Sprite3D.new()
+	halo.texture = _glow_texture
+	halo.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	halo.pixel_size = 1.1 / float(_glow_texture.get_width())
+	var hm := StandardMaterial3D.new()
+	hm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	hm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	hm.albedo_texture = _glow_texture
+	hm.albedo_color = Color("#ffde80")
+	hm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	hm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	halo.material_override = hm
+	halo.position = Vector3(0, 1.96, 0.45)
+	root.add_child(halo)
 	var bar := _make_bar(1.4, 0.18, SIDE_COLOR[b.side])
 	bar.name = "Bar"
-	bar.position.y = 3.4
+	bar.position.y = 3.6
 	root.add_child(bar)
 	return root
 
 
 func set_bar(node: Node3D, fill: float) -> void:
 	node.get_node("Bar").set_instance_shader_parameter("fill", fill)
-
-
-func _mat(c: Color) -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = 0.9
-	return m

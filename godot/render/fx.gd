@@ -1,7 +1,13 @@
 ## Эффекты боя: вспышки, пыль, взрыв руны, снаряды, прицел руны.
-## Простые версии для G2; красоту доводим в G4.
+## Частицы-картинки из браузерной версии (godot/art/fx-*.png), этап G4.
 class_name Fx
 extends RefCounted
+
+
+const ART := "res://art/fx-%s.png"
+
+static var _textures := {}
+static var _sprite_cache := {}
 
 
 static func _unshaded(c: Color, alpha := 1.0) -> StandardMaterial3D:
@@ -14,31 +20,66 @@ static func _unshaded(c: Color, alpha := 1.0) -> StandardMaterial3D:
 	return m
 
 
-## Разовая вспышка частиц. Удаляет себя сама.
-static func burst(parent: Node, pos: Vector3, color: Color, amount: int, size: float, up := 2.5, life := 0.5) -> CPUParticles3D:
+## Текстуры эффектов браузерной версии (свечение, дым, огонь, вспышка, кольцо).
+## soft — мягкое круглое пятно для дыма и пыли (рисуется здесь же).
+static func texture(name: String) -> Texture2D:
+	if not _textures.has(name):
+		if name == "soft":
+			var g := Gradient.new()
+			g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.55), Color(1, 1, 1, 0)])
+			g.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+			var t := GradientTexture2D.new()
+			t.gradient = g
+			t.fill = GradientTexture2D.FILL_RADIAL
+			t.fill_from = Vector2(0.5, 0.5)
+			t.fill_to = Vector2(1.0, 0.5)
+			t.width = 64
+			t.height = 64
+			_textures[name] = t
+		else:
+			_textures[name] = load(ART % name)
+	return _textures[name]
+
+
+## Материал частиц-картинок: всегда лицом к камере, цвет и прозрачность — от частицы.
+## additive — свечение складывается со светом под ним (искры, огонь, ореолы).
+static func sprite_material(name: String, additive: bool) -> StandardMaterial3D:
+	var key := name + ("+" if additive else "")
+	if _sprite_cache.has(key):
+		return _sprite_cache[key]
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	if additive:
+		m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = texture(name)
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.disable_receive_shadows = true
+	_sprite_cache[key] = m
+	return m
+
+
+## Облачко частиц-картинок. fade — цвета по времени жизни (последний обычно прозрачный).
+static func sprites(parent: Node, pos: Vector3, tex: String, additive: bool, fade: Array, amount: int, size: float, life: float) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.one_shot = true
-	p.explosiveness = 0.95
+	p.explosiveness = 0.9
 	p.amount = amount
 	p.lifetime = life
-	var mesh := SphereMesh.new()
-	mesh.radius = 0.06 * size / 0.25
-	mesh.height = mesh.radius * 2
-	mesh.radial_segments = 6
-	mesh.rings = 3
-	p.mesh = mesh
-	p.material_override = _unshaded(color)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(size, size)
+	p.mesh = quad
+	p.material_override = sprite_material(tex, additive)
+	p.color_ramp = _ramp(fade)
 	p.direction = Vector3.UP
-	p.spread = 70
-	p.initial_velocity_min = up * 0.5
-	p.initial_velocity_max = up
-	p.gravity = Vector3(0, -6, 0)
-	p.scale_amount_min = 0.6
-	p.scale_amount_max = 1.2
-	var curve := Curve.new()
-	curve.add_point(Vector2(0, 1))
-	curve.add_point(Vector2(1, 0))
-	p.scale_amount_curve = curve
+	p.spread = 180
+	p.gravity = Vector3.ZERO
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.3
+	p.angle_min = 0
+	p.angle_max = 360
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	p.position = pos
 	parent.add_child(p)
@@ -47,24 +88,142 @@ static func burst(parent: Node, pos: Vector3, color: Color, amount: int, size: f
 	return p
 
 
+static func _curve(points: Array) -> Curve:
+	var c := Curve.new()
+	c.max_value = 4.0
+	for pt in points:
+		c.add_point(pt)
+	return c
+
+
+## Искры: яркие точки разлетаются и гаснут (как sparks в src/render/effects.ts).
+static func sparks(parent: Node, pos: Vector3, color: Color, count := 8, power := 4.0) -> CPUParticles3D:
+	var p := sprites(parent, pos, "glow", true, [Color(1, 1, 1, 1), color, Color(color, 0)], count, 0.32, 0.45)
+	p.initial_velocity_min = power * 0.45
+	p.initial_velocity_max = power
+	p.gravity = Vector3(0, -9, 0)
+	p.damping_min = 1.0
+	p.damping_max = 2.0
+	p.scale_amount_curve = _curve([Vector2(0, 1), Vector2(1, 0.2)])
+	return p
+
+
+## Вспышка при попадании и появлении: искры цвета заряда. Подпись прежняя (G2).
+static func burst(parent: Node, pos: Vector3, color: Color, amount: int, size: float, up := 2.5, _life := 0.5) -> CPUParticles3D:
+	var p := sparks(parent, pos, color, amount, up * 1.4)
+	(p.mesh as QuadMesh).size = Vector2.ONE * clampf(size * 0.9, 0.2, 0.7)
+	return p
+
+
+## Пыль: мягкие клубы песочного цвета расползаются и тают.
 static func dust(parent: Node, pos: Vector3, size: float) -> void:
-	var p := burst(parent, pos + Vector3(0, 0.2, 0), Color("#d8c7a4"), int(20 * size), 0.5 * size, 2.0, 0.9)
+	var tan := Color("#d9c7a0")
+	var p := sprites(parent, pos + Vector3(0, 0.25, 0), "soft", false, [Color(tan, 0.0), Color(tan, 0.85), Color(tan, 0)], int(10 + 8 * size), 0.9 * size, 1.1)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	p.emission_ring_axis = Vector3.UP
+	p.emission_ring_radius = size
+	p.emission_ring_inner_radius = size * 0.3
+	p.emission_ring_height = 0.1
+	p.direction = Vector3(0, 0.4, 0)
+	p.spread = 90
+	p.initial_velocity_min = 0.6
+	p.initial_velocity_max = 1.6
+	p.damping_min = 1.0
+	p.damping_max = 1.5
+	p.scale_amount_curve = _curve([Vector2(0, 0.6), Vector2(1, 1.6)])
+
+
+## Дым: тёмные клубы поднимаются и растут.
+static func smoke(parent: Node, pos: Vector3, color: Color, amount: int, size: float, life: float, radius: float) -> CPUParticles3D:
+	var p := sprites(parent, pos, "soft", false, [Color(color, 0), Color(color, 0.85), Color(color, 0)], amount, size, life)
+	p.explosiveness = 0.7
 	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = size
-	p.gravity = Vector3(0, -1, 0)
+	p.emission_sphere_radius = radius
+	p.spread = 30
+	p.initial_velocity_min = 0.6
+	p.initial_velocity_max = 1.6
+	p.gravity = Vector3(0.3, 0.6, 0)
+	p.damping_min = 0.3
+	p.damping_max = 0.6
+	p.scale_amount_curve = _curve([Vector2(0, 0.5), Vector2(1, 1.8)])
+	return p
 
 
-## Взрыв огненной руны: огонь, дым, вспышка света и подпалина на 4,5 с.
+## Расходящееся кольцо на земле (появление бойца, ударная волна).
+static func ring(parent: Node, pos: Vector3, color: Color, from: float, to: float, time: float, alpha := 0.9) -> void:
+	var r := MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(2, 2)
+	q.orientation = PlaneMesh.FACE_Y
+	r.mesh = q
+	var m := ShaderMaterial.new()
+	m.shader = preload("res://render/ring.gdshader")
+	r.material_override = m
+	r.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	r.position = Vector3(pos.x, 0.06, pos.z)
+	r.scale = Vector3.ONE * from
+	r.set_instance_shader_parameter("tint", Color(color, alpha))
+	parent.add_child(r)
+	var t := r.create_tween().set_parallel(true)
+	t.tween_property(r, "scale", Vector3.ONE * to, time).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	t.tween_method(func(a): r.set_instance_shader_parameter("tint", Color(color, a)), alpha, 0.0, time)
+	t.chain().tween_callback(r.queue_free)
+
+
+## Призыв: кольцо цвета стороны, золотое кольцо и искры (как summon в браузере).
+static func summon(parent: Node, pos: Vector3, color: Color, radius := 1.1) -> void:
+	ring(parent, pos, color, radius * 0.3, radius * 1.4, 0.52, 0.95)
+	ring(parent, pos, Color("#ffe7a0"), radius * 0.1, radius, 0.36, 0.8)
+	sparks(parent, Vector3(pos.x, 0.3, pos.z), color.lightened(0.5), 10, 3.0)
+
+
+## Душа погибшего: светлые огоньки цвета стороны медленно уходят вверх.
+static func soul(parent: Node, pos: Vector3, color: Color) -> void:
+	var p := sprites(parent, pos + Vector3(0, 0.8, 0), "glow", true, [Color(1, 0.97, 0.88, 0), Color(color, 1), Color(color, 0)], 12, 0.3, 1.0)
+	p.explosiveness = 0.6
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(0.3, 0.4, 0.3)
+	p.spread = 15
+	p.initial_velocity_min = 1.2
+	p.initial_velocity_max = 2.4
+	p.damping_min = 0.6
+	p.damping_max = 0.8
+
+
+## Мягкая вспышка-картинка: растёт и гаснет.
+static func flash(parent: Node, pos: Vector3, color: Color, size: float, time: float, tex := "blast") -> void:
+	var s := Sprite3D.new()
+	s.texture = texture(tex)
+	s.pixel_size = 1.0 / float(s.texture.get_width())
+	s.material_override = sprite_material(tex, true).duplicate()
+	(s.material_override as StandardMaterial3D).billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	(s.material_override as StandardMaterial3D).vertex_color_use_as_albedo = false
+	(s.material_override as StandardMaterial3D).albedo_color = color
+	s.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	s.position = pos
+	s.scale = Vector3.ONE * size * 0.3
+	parent.add_child(s)
+	var t := s.create_tween().set_parallel(true)
+	t.tween_property(s, "scale", Vector3.ONE * size, time).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUART)
+	t.tween_property(s.material_override, "albedo_color:a", 0.0, time).set_ease(Tween.EASE_IN)
+	t.chain().tween_callback(s.queue_free)
+
+
+## Взрыв огненной руны: вспышка, огонь, дым, искры, ударная волна, свет и подпалина.
 static func explosion(parent: Node, pos: Vector3, radius: float) -> void:
-	var fire := burst(parent, pos + Vector3(0, 0.3, 0), Color("#ff9a2a"), 40, 0.9, 6.0, 0.6)
+	flash(parent, pos + Vector3(0, 0.6, 0), Color("#ffd27a"), radius * 2.6, 0.35)
+	var fire := sprites(parent, pos + Vector3(0, 0.4, 0), "fire", true, [Color("#fff4b0"), Color("#ff8a1e"), Color(0.63, 0.19, 0.1, 0)], 26, 1.1, 0.6)
 	fire.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	fire.emission_sphere_radius = radius * 0.5
-	fire.color_ramp = _ramp([Color("#fff4b0"), Color("#ff8a1e"), Color("#a0301a")])
-	fire.material_override.vertex_color_use_as_albedo = true
-	var smoke := burst(parent, pos + Vector3(0, 0.5, 0), Color(0.25, 0.22, 0.2), 18, 1.4, 2.5, 1.2)
-	smoke.gravity = Vector3(0, 1.5, 0)
-	smoke.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	smoke.emission_sphere_radius = radius * 0.4
+	fire.emission_sphere_radius = radius * 0.45
+	fire.spread = 60
+	fire.initial_velocity_min = 2.0
+	fire.initial_velocity_max = 5.0
+	fire.damping_min = 3.0
+	fire.damping_max = 5.0
+	fire.scale_amount_curve = _curve([Vector2(0, 0.6), Vector2(0.3, 1.3), Vector2(1, 0.4)])
+	smoke(parent, pos + Vector3(0, 0.6, 0), Color(0.3, 0.27, 0.27), 14, 1.4, 1.5, radius * 0.4)
+	sparks(parent, pos + Vector3(0, 0.4, 0), Color("#ffb347"), 18, 7.0)
+	ring(parent, pos, Color("#ffd9a0"), radius * 0.2, radius * 1.25, 0.4, 0.8)
 	var light := OmniLight3D.new()
 	light.light_color = Color("#ffb050")
 	light.light_energy = 6.0
@@ -91,10 +250,77 @@ static func explosion(parent: Node, pos: Vector3, radius: float) -> void:
 	st.tween_callback(scorch.queue_free)
 
 
+## Падение башни: осколки кристалла, взрыв, клубы пыли и столб дыма.
+static func collapse(parent: Node, pos: Vector3, top: Vector3, color: Color, king: bool, width: float) -> void:
+	var shards := CPUParticles3D.new()
+	shards.one_shot = true
+	shards.explosiveness = 1.0
+	shards.amount = 14 if king else 10
+	shards.lifetime = 1.4
+	var gem := SphereMesh.new()
+	gem.radius = 0.12
+	gem.height = 0.34
+	gem.radial_segments = 4
+	gem.rings = 1
+	shards.mesh = gem
+	shards.material_override = _unshaded(color.lerp(Color.WHITE, 0.2))
+	shards.direction = Vector3.UP
+	shards.spread = 75
+	shards.initial_velocity_min = 3.8
+	shards.initial_velocity_max = 7.5
+	shards.gravity = Vector3(0, -16, 0)
+	shards.angular_velocity_min = -400
+	shards.angular_velocity_max = 400
+	shards.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	shards.position = top
+	parent.add_child(shards)
+	shards.emitting = true
+	shards.finished.connect(shards.queue_free)
+	sparks(parent, top, color, 14, 6.0)
+	explosion(parent, pos, 4.3 if king else 3.5)
+	dust(parent, pos, width * 0.6)
+	smoke(parent, pos + Vector3(0, 1.0, 0), Color(0.36, 0.32, 0.34), 12, 1.6, 2.6, width * 0.25)
+
+
+## Дым и огоньки над раненой башней (как smolder в браузере). Зовётся каждый кадр:
+## state хранит таймеры. ratio — доля здоровья: дым ниже 60 %, огоньки ниже 30 %.
+## Постоянный CPUParticles3D здесь не годится: его ещё не выпущенные частицы
+## рисуются чёрным квадратом, поэтому дым собран из коротких разовых выбросов.
+static func smolder(parent: Node, top: Vector3, width: float, ratio: float, delta: float, state: Dictionary) -> void:
+	if ratio > 0.6 or ratio <= 0:
+		return
+	var heat := 1.0 - ratio / 0.6
+	state["smoke"] = float(state.get("smoke", 0.0)) - delta
+	if state["smoke"] <= 0:
+		state["smoke"] = 2.0 / (2.5 + heat * 8.0)
+		var grey := Color("#9a948e") if heat > 0.5 else Color("#c4bfb8")
+		var jitter := Vector3(randf_range(-0.35, 0.35) * width, randf_range(-0.2, 0.2), randf_range(-0.35, 0.35) * width)
+		var p := smoke(parent, top + jitter, grey, 2, 1.0, 2.0, 0.2)
+		p.direction = Vector3(0.4, 1, 0)
+		p.spread = 12
+		p.initial_velocity_min = 0.8
+		p.initial_velocity_max = 1.3
+		p.gravity = Vector3(0.3, 0.2, 0)
+		p.scale_amount_curve = _curve([Vector2(0, 0.5), Vector2(1, 2.6)])
+	if ratio > 0.3:
+		return
+	state["embers"] = float(state.get("embers", 0.0)) - delta
+	if state["embers"] <= 0:
+		state["embers"] = 0.12
+		var jitter := Vector3(randf_range(-0.3, 0.3) * width, randf_range(-0.3, 0.2), randf_range(-0.3, 0.3) * width)
+		var e := sprites(parent, top + jitter, "glow", true, [Color("#ffc04a"), Color("#ff7a26"), Color(1, 0.3, 0.1, 0)], 3, 0.38, 0.5)
+		e.spread = 20
+		e.initial_velocity_min = 1.0
+		e.initial_velocity_max = 2.0
+
+
 static func _ramp(colors: Array) -> Gradient:
 	var g := Gradient.new()
 	g.colors = PackedColorArray(colors)
-	g.offsets = PackedFloat32Array([0.0, 0.4, 1.0])
+	var offsets := PackedFloat32Array()
+	for i in colors.size():
+		offsets.append(float(i) / maxf(1.0, colors.size() - 1))
+	g.offsets = offsets
 	return g
 
 
@@ -127,22 +353,25 @@ static func orb(color: Color, r: float) -> Node3D:
 	core.mesh = s
 	core.material_override = _unshaded(color.lightened(0.55))
 	n.add_child(core)
-	var halo := MeshInstance3D.new()
-	var h := SphereMesh.new()
-	h.radius = r
-	h.height = r * 2
-	halo.mesh = h
-	halo.material_override = _unshaded(color, 0.45)
+	var halo := Sprite3D.new()
+	halo.texture = texture("glow")
+	halo.pixel_size = r * 4.0 / float(halo.texture.get_width())
+	halo.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	var hm := sprite_material("glow", true).duplicate() as StandardMaterial3D
+	hm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	hm.vertex_color_use_as_albedo = false
+	hm.albedo_color = color
+	halo.material_override = hm
 	n.add_child(halo)
 	var tail := CPUParticles3D.new()
 	tail.amount = 24
 	tail.lifetime = 0.18
 	tail.local_coords = false
-	var tm := SphereMesh.new()
-	tm.radius = r * 0.75
-	tm.height = r * 1.5
+	var tm := QuadMesh.new()
+	tm.size = Vector2(r * 2.2, r * 2.2)
 	tail.mesh = tm
-	tail.material_override = _unshaded(color, 0.5)
+	tail.material_override = sprite_material("glow", true)
+	tail.color = color
 	tail.gravity = Vector3.ZERO
 	tail.initial_velocity_min = 0
 	tail.initial_velocity_max = 0
@@ -151,6 +380,7 @@ static func orb(color: Color, r: float) -> Node3D:
 	curve.add_point(Vector2(1, 0))
 	tail.scale_amount_curve = curve
 	n.add_child(tail)
+	tail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for m in [core, halo]:
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return n

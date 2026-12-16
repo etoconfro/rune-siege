@@ -10,6 +10,8 @@ signal match_started
 
 const SIDE_SHOT := {"player": Color("#4f8cff"), "enemy": Color("#ff5a3c")}
 const GOLD := Color("#ffc93a")
+## Огоньки души погибшего, как soul в браузере.
+const SOUL := {"player": Color("#8cc4ff"), "enemy": Color("#ffa08c")}
 const WIND := Color("#3fe0c8")
 
 var sim: Simulation
@@ -118,12 +120,18 @@ func _on_events(spells_before: Dictionary) -> void:
 				var src: Fighter = e["shot"]["source"] if e["type"] == "shot" else e["source"]
 				var tgt: Fighter = e["shot"]["target"] if e["type"] == "shot" else e["target"]
 				_faces[src.id] = tgt.pos
+				if src.kind == "tower":
+					arena.tower_shot(sim.towers.find(src))
+				if e["type"] == "melee" and tgt.kind == "tower":
+					arena.tower_hit(sim.towers.find(tgt))
 				if src.kind == "unit":
 					sound.emit("attack-" + src.card["id"])
 				elif src.kind == "building":
 					sound.emit("attack-rune-obelisk")
 			"impact":
 				var shot: Dictionary = e["shot"]
+				if shot["target"].kind == "tower":
+					arena.tower_hit(sim.towers.find(shot["target"]))
 				Fx.burst(self, _target_point(shot["target"]), _shot_color(shot), 10, 0.25)
 				if shot["source"].kind != "tower":
 					sound.emit("impact")
@@ -159,8 +167,8 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 			add_child(actor)
 			actor.setup(u)
 			_actors[u.id] = actor
-			Fx.burst(self, ArenaGrid.sim_to_world(u.pos, 0.2), SIDE_SHOT[u.side].lightened(0.4), 12, 0.5)
 			if u.member == 0:
+				Fx.summon(self, ArenaGrid.sim_to_world(u.pos), SIDE_SHOT[u.side], 1.4 if u.card["id"] == "rat-pack" else 1.1)
 				sound.emit("spawn-" + u.card["id"])
 		var from: SimPos = _prev.get(u.id, u.pos)
 		var p := SimPos.new(lerpf(from.x, u.pos.x, alpha), lerpf(from.y, u.pos.y, alpha))
@@ -176,6 +184,7 @@ func _sync_units(alpha: float, delta: float, now: int) -> void:
 			_actors.erase(id)
 			_faces.erase(id)
 			a.die()
+			Fx.soul(self, a.position, SOUL[a.side])
 			_dying.append(a)
 			sound.emit("death")
 	for a in _dying.duplicate():
@@ -193,7 +202,7 @@ func _sync_buildings() -> void:
 			node = arena.make_obelisk(b)
 			add_child(node)
 			_buildings[b.id] = node
-			Fx.burst(self, node.position + Vector3(0, 0.3, 0), SIDE_SHOT[b.side].lightened(0.4), 16, 0.8)
+			Fx.summon(self, node.position, SIDE_SHOT[b.side], 1.4)
 			sound.emit("spawn-rune-obelisk")
 		arena.set_bar(node, b.hp / b.max_hp)
 	for id in _buildings.keys():

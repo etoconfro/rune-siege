@@ -8,5 +8,5 @@ void fragment() {
 	float r = length(UV - 0.5) * 2.0;
 	float a = smoothstep(0.66, 0.74, r) * (1.0 - smoothstep(0.92, 1.0, r));
 	ALBEDO = tint.rgb;
-	ALPHA = a * 0.85;
+	ALPHA = a * 0.85 * tint.a;
 }

@@ -31,6 +31,8 @@ var _ready_at := 0
 var _attacking := false
 var _heading := 0.0
 var _height := 1.0
+var _last_hp := -1.0
+var _flash := 0.0
 
 
 func setup(u: Fighter) -> void:
@@ -42,6 +44,7 @@ func setup(u: Fighter) -> void:
 	if card_id == "griffin":
 		_griffin = GriffinModel.new()
 		_griffin.setup(side)
+		Toon.apply(_griffin)
 		_model = _griffin
 		_height = 1.9
 		add_child(_model)
@@ -58,6 +61,7 @@ func setup(u: Fighter) -> void:
 			_anim.get_animation(a).loop_mode = Animation.LOOP_LINEAR
 		_play(_spec["idle"])
 		_height = _spec["height"] * UNIT_SIZE
+		Toon.apply(_model)
 	var ring_size: float = (_spec.get("ring", 0.78)) * UNIT_SIZE * 2.0
 	var ring := MeshInstance3D.new()
 	var q := QuadMesh.new()
@@ -129,6 +133,12 @@ func sync(u: Fighter, world: Vector3, moving: bool, face_to: Vector3, delta: flo
 		var want := atan2(dir.x, dir.z)
 		_heading = lerp_angle(_heading, want, minf(1.0, delta * 12.0))
 	_model.rotation.y = _heading
+	if _last_hp >= 0 and u.hp < _last_hp:
+		_flash = 1.0
+	_last_hp = u.hp
+	if _flash > 0.0:
+		_flash = maxf(0.0, _flash - delta * 7.0)
+		Toon.flash(_model, _flash)
 	_bar.visible = u.hp < u.max_hp
 	_bar.set_instance_shader_parameter("fill", u.hp / u.max_hp)
 	var deploying := now_tick < u.deploy_until
